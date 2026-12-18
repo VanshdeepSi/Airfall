@@ -1,209 +1,405 @@
+import gsap from 'gsap';
+
+const PHRASES = [
+  'Arrange my browser and notes side by side',
+  "Find last week's project PDF and export it",
+  'Show me where the export button is without clicking',
+  'Browser kholo aur naya note banao',
+];
+
 export function initHeroBackdrop(): void {
   const hero = document.getElementById('hero');
-  const canvas = document.getElementById('hero-airflow-canvas') as HTMLCanvasElement | null;
-  if (!hero || !canvas) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!hero) return;
 
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-  let width = 1440;
-  let height = 900;
-  let dpr = 1;
-  let visible = true;
-  let rafId: number | null = null;
-  let time = 0;
+  const slats = hero.querySelector<HTMLElement>('.window-light-slats');
+  const capsuleWrap = document.getElementById('hero-capsule-stage');
+  const capsule = document.getElementById('hero-3d-capsule');
+  const waveCanvas = document.getElementById('hero-capsule-wave') as HTMLCanvasElement | null;
+  const phraseEl = document.getElementById('hero-capsule-phrase');
+  const guideH = document.getElementById('sg-line-h');
+  const guideV = document.getElementById('sg-line-v');
+  const snapBox = document.getElementById('sg-snap-box');
+  const sgCoord = document.getElementById('sg-coord');
+  const sgDist = document.getElementById('sg-dist');
+  const autoCursor = document.getElementById('hero-auto-cursor');
+  const autoTrail = document.getElementById('hero-auto-trail-path');
+  const autoTrailSvg = document.getElementById('hero-auto-trail');
+  const capRipple = document.getElementById('hero-capsule-ripple');
+  const headline = hero.querySelector<HTMLElement>('.hero-h1');
+  const dlCta = document.getElementById('hero-dl-cta');
 
-  // Spring-smoothed pointer in hero-local coordinates
-  let targetX = -9999;
-  let targetY = -9999;
-  let curX = -9999;
-  let curY = -9999;
-  let pointerStrength = 0;
-  let targetStrength = 0;
+  const snapTargets = [headline, dlCta, capsule].filter((el): el is HTMLElement => Boolean(el));
 
-  const STREAM_COUNT = 16;
-  const GRID_STEP = 64;
-  const RADIUS = 168;
-
-  const resize = () => {
-    const r = hero.getBoundingClientRect();
-    width = Math.max(1, Math.round(r.width));
-    height = Math.max(1, Math.round(r.height));
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  };
-
-  const renderFrame = (dt: number) => {
-    if (!reduced) {
-      time += dt;
+  // ---- 1. Masked Headline Word Reveal on Load ----
+  if (!reduced) {
+    const words = hero.querySelectorAll<HTMLElement>('.h1-line-inner');
+    if (words.length > 0) {
+      gsap.fromTo(
+        words,
+        { yPercent: 108, opacity: 0 },
+        { yPercent: 0, opacity: 1, duration: 0.9, ease: 'power4.out', stagger: 0.1, delay: 0.08 },
+      );
     }
-    const lerp = Math.min(1, dt * 8.5);
-    pointerStrength += (targetStrength - pointerStrength) * lerp;
-    if (curX < -9000 && targetX > -9000) {
-      curX = targetX;
-      curY = targetY;
-    } else if (targetX > -9000) {
-      curX += (targetX - curX) * lerp;
-      curY += (targetY - curY) * lerp;
+    if (capsuleWrap) {
+      gsap.fromTo(
+        capsuleWrap,
+        { y: 26, opacity: 0, scale: 0.97 },
+        { y: 0, opacity: 1, scale: 1, duration: 1.0, ease: 'power3.out', delay: 0.24 },
+      );
     }
+  }
 
-    ctx.clearRect(0, 0, width, height);
+  // ---- 2. Signature Scroll Transition ("The Airfall Descent") ----
+  if (!reduced && capsuleWrap) {
+    const mm = gsap.matchMedia();
+    mm.add('(min-width: 900px)', () => {
+      const tween = gsap.to(capsuleWrap, {
+        y: 110,
+        scale: 0.9,
+        opacity: 0,
+        ease: 'none',
+        scrollTrigger: {
+          trigger: '#hero',
+          start: 'top top',
+          end: '75% top',
+          scrub: 0.55,
+        },
+      });
+      return () => tween.kill();
+    });
+  }
 
-    // 1. Subtle radial daylight clarity spotlight following the pointer
-    if (pointerStrength > 0.01 && curX > -900) {
-      const spot = ctx.createRadialGradient(curX, curY, 0, curX, curY, 260);
-      spot.addColorStop(0, `rgba(255, 255, 255, ${(0.42 * pointerStrength).toFixed(3)})`);
-      spot.addColorStop(0.55, `rgba(148, 163, 184, ${(0.06 * pointerStrength).toFixed(3)})`);
-      spot.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = spot;
-      ctx.fillRect(0, 0, width, height);
-    }
+  // ---- 3. 60fps Organic Voice Wave Inside the Floating 3D Capsule ----
+  let heroVisible = true;
+  let waveEnergy = 0.7;
+  let targetWaveEnergy = 0.7;
 
-    // 2. Architectural coordinate grid + delicate crosshair ticks
-    ctx.save();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(15, 16, 19, 0.036)';
-    ctx.beginPath();
-    for (let x = (width % GRID_STEP) * 0.5; x < width; x += GRID_STEP) {
-      const px = Math.round(x) + 0.5;
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, height);
-    }
-    for (let y = (height % GRID_STEP) * 0.5; y < height; y += GRID_STEP) {
-      const py = Math.round(y) + 0.5;
-      ctx.moveTo(0, py);
-      ctx.lineTo(width, py);
-    }
-    ctx.stroke();
+  if (waveCanvas) {
+    const ctx = waveCanvas.getContext('2d');
+    if (ctx) {
+      let phase = 0;
+      const resizeWave = () => {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = waveCanvas.clientWidth || 72;
+        const h = waveCanvas.clientHeight || 28;
+        waveCanvas.width = Math.round(w * dpr);
+        waveCanvas.height = Math.round(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      };
+      resizeWave();
+      window.addEventListener('resize', resizeWave, { passive: true });
 
-    // Subtle ticks at intersections near upper/side architectural field
-    ctx.strokeStyle = 'rgba(15, 16, 19, 0.085)';
-    ctx.beginPath();
-    for (let x = (width % GRID_STEP) * 0.5; x < width; x += GRID_STEP) {
-      const px = Math.round(x) + 0.5;
-      for (let y = (height % GRID_STEP) * 0.5; y < height; y += GRID_STEP) {
-        const py = Math.round(y) + 0.5;
-        ctx.moveTo(px - 3, py);
-        ctx.lineTo(px + 3, py);
-        ctx.moveTo(px, py - 3);
-        ctx.lineTo(px, py + 3);
+      const drawWave = () => {
+        const w = waveCanvas.clientWidth || 72;
+        const h = waveCanvas.clientHeight || 28;
+        const mid = h / 2;
+        waveEnergy += (targetWaveEnergy - waveEnergy) * 0.08;
+        if (!reduced) phase += 0.068;
+
+        ctx.clearRect(0, 0, w, h);
+        const strands = [
+          { alpha: 0.92, amp: 8.2, freq: 0.14, off: 0, width: 1.45, color: '247, 246, 242' },
+          { alpha: 0.55, amp: 5.8, freq: 0.18, off: 1.4, width: 1.1, color: '34, 197, 94' },
+          { alpha: 0.34, amp: 4.1, freq: 0.11, off: 2.7, width: 0.95, color: '247, 246, 242' },
+        ];
+        for (const s of strands) {
+          ctx.beginPath();
+          ctx.lineWidth = s.width;
+          ctx.strokeStyle = `rgba(${s.color}, ${s.alpha})`;
+          for (let x = 0; x <= w; x += 2) {
+            const env = Math.sin((x / w) * Math.PI);
+            const y = mid + Math.sin(x * s.freq + phase + s.off) * s.amp * waveEnergy * env;
+            if (x === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+        if (!reduced && heroVisible) {
+          requestAnimationFrame(drawWave);
+        }
+      };
+      drawWave();
+
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver(
+          (entries) => {
+            const nowVisible = entries.some((e) => e.isIntersecting);
+            if (nowVisible && !heroVisible && !reduced) {
+              heroVisible = true;
+              requestAnimationFrame(drawWave);
+            } else {
+              heroVisible = nowVisible;
+            }
+          },
+          { threshold: 0.02 },
+        );
+        io.observe(hero);
       }
     }
-    ctx.stroke();
-    ctx.restore();
+  }
 
-    // 3. Fluid aerodynamic streamlines bending smoothly around the cursor
-    const segStep = Math.max(22, Math.round(width / 46));
-    const usableTop = 36;
-    const usableBottom = Math.max(usableTop + 120, height - 24);
-    const band = usableBottom - usableTop;
+  // ---- 4. Calm Cycling Spoken Phrases Inside the 3D Capsule ----
+  let phraseIdx = 0;
+  let charTimer: number | null = null;
+  let phraseTimer: number | null = null;
 
-    for (let i = 0; i < STREAM_COUNT; i++) {
-      const norm = i / (STREAM_COUNT - 1);
-      const baseY = usableTop + norm * band;
-      const freqA = 0.0026 + (i % 4) * 0.00055;
-      const freqB = 0.0052 + (i % 3) * 0.0008;
-      const speedA = 0.34 + (i % 5) * 0.07;
-      const phaseOffset = i * 0.85;
-      const amp = 11 + (i % 4) * 4.5;
+  const showPhrase = (idx: number, instant = false) => {
+    if (!phraseEl) return;
+    phraseIdx = idx % PHRASES.length;
+    const text = PHRASES[phraseIdx];
+    if (charTimer !== null) {
+      window.clearInterval(charTimer);
+      charTimer = null;
+    }
+    if (instant || reduced) {
+      phraseEl.textContent = text;
+      targetWaveEnergy = 0.68;
+      return;
+    }
+    phraseEl.textContent = '';
+    targetWaveEnergy = 1.15;
+    let c = 0;
+    charTimer = window.setInterval(() => {
+      c += 1;
+      if (phraseEl) phraseEl.textContent = text.slice(0, c);
+      if (c >= text.length) {
+        if (charTimer !== null) {
+          window.clearInterval(charTimer);
+          charTimer = null;
+        }
+        window.setTimeout(() => {
+          targetWaveEnergy = 0.62;
+        }, 420);
+      }
+    }, 28);
+  };
 
-      // Subtle prominence variation so streamlines feel atmospheric and layered
-      const edgeFade = Math.sin(Math.min(1, Math.max(0, norm)) * Math.PI);
-      const baseAlpha = 0.052 + edgeFade * 0.036 + (i % 3 === 0 ? 0.014 : 0);
+  const resetPhraseCycle = () => {
+    if (phraseTimer !== null) window.clearInterval(phraseTimer);
+    if (reduced) return;
+    phraseTimer = window.setInterval(() => {
+      showPhrase(phraseIdx + 1);
+    }, 4200);
+  };
 
-      ctx.beginPath();
-      ctx.lineWidth = i % 4 === 0 ? 1.25 : 0.9;
-      let maxBend = 0;
+  showPhrase(0, true);
+  resetPhraseCycle();
 
-      for (let x = -20; x <= width + 20; x += segStep) {
-        const wave =
-          Math.sin(x * freqA - time * speedA + phaseOffset) * amp +
-          Math.cos(x * freqB + time * 0.22 + phaseOffset * 0.6) * (amp * 0.38);
-        let y = baseY + wave;
+  // ---- 5. Smooth Cursor-Reactive 3D Tilt + Window-Light Parallax + Smart-Guides ----
+  let targetRx = 0;
+  let targetRy = 0;
+  let curRx = 0;
+  let curRy = 0;
+  let tiltRaf: number | null = null;
 
-        if (pointerStrength > 0.01 && curX > -900) {
-          const dx = x - curX;
-          const dy = y - curY;
-          const distSq = dx * dx + dy * dy;
-          const radSq = RADIUS * RADIUS;
-          if (distSq < radSq) {
-            const dist = Math.sqrt(distSq) || 1;
-            const falloff = (1 - dist / RADIUS);
-            const smooth = falloff * falloff * (3 - 2 * falloff);
-            const dir = dy >= 0 ? 1 : -1;
-            const push = smooth * 54 * pointerStrength;
-            y += dir * push;
-            if (smooth > maxBend) maxBend = smooth;
+  const updateTilt = () => {
+    curRx += (targetRx - curRx) * 0.1;
+    curRy += (targetRy - curRy) * 0.1;
+    if (capsule) {
+      capsule.style.transform = `perspective(1200px) rotateX(${curRx.toFixed(2)}deg) rotateY(${curRy.toFixed(2)}deg)`;
+    }
+    if (Math.abs(targetRx - curRx) > 0.02 || Math.abs(targetRy - curRy) > 0.02) {
+      tiltRaf = requestAnimationFrame(updateTilt);
+    } else {
+      tiltRaf = null;
+    }
+  };
+
+  const kickTilt = () => {
+    if (reduced || tiltRaf !== null) return;
+    tiltRaf = requestAnimationFrame(updateTilt);
+  };
+
+  const hideGuides = () => {
+    guideH?.classList.remove('visible');
+    guideV?.classList.remove('visible');
+    snapBox?.classList.remove('visible');
+    sgCoord?.classList.remove('visible');
+    sgDist?.classList.remove('visible');
+  };
+
+  hero.addEventListener(
+    'pointermove',
+    (ev) => {
+      if (ev.pointerType === 'touch') return;
+      const hr = hero.getBoundingClientRect();
+      const mx = ev.clientX - hr.left;
+      const my = ev.clientY - hr.top;
+      const nx = (mx / Math.max(1, hr.width) - 0.5) * 2;
+      const ny = (my / Math.max(1, hr.height) - 0.5) * 2;
+
+      // Subtle sunlight slat parallax
+      if (slats && !reduced) {
+        slats.style.transform = `translate3d(${(-nx * 18).toFixed(1)}px, ${(-ny * 10).toFixed(1)}px, 0)`;
+      }
+
+      // Smooth 3D tilt on floating Airfall capsule
+      if (capsule && !reduced) {
+        targetRy = nx * 5.2;
+        targetRx = -ny * 4.4;
+        kickTilt();
+      }
+
+      // Smart-guides hairlines snapped softly to nearest hero element edge
+      let snapX = mx;
+      let snapY = my;
+      let bestEl: HTMLElement | null = null;
+      let bestDist = 110;
+      let edgeLabel = '';
+
+      for (const el of snapTargets) {
+        const er = el.getBoundingClientRect();
+        const l = er.left - hr.left;
+        const r = er.right - hr.left;
+        const t = er.top - hr.top;
+        const b = er.bottom - hr.top;
+        const cx = (l + r) * 0.5;
+        const cy = (t + b) * 0.5;
+        const dx = Math.max(l - mx, 0, mx - r);
+        const dy = Math.max(t - my, 0, my - b);
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestEl = el;
+          if (Math.abs(mx - l) < 18) snapX = l;
+          else if (Math.abs(mx - r) < 18) snapX = r;
+          else if (Math.abs(mx - cx) < 18) snapX = cx;
+
+          if (Math.abs(my - t) < 18) snapY = t;
+          else if (Math.abs(my - b) < 18) snapY = b;
+          else if (Math.abs(my - cy) < 18) snapY = cy;
+
+          if (dist > 4) {
+            edgeLabel = `${Math.round(dist)}px`;
+          } else {
+            edgeLabel = `${Math.round(er.width)}×${Math.round(er.height)}`;
           }
         }
-
-        if (x === -20) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
       }
 
-      const alpha = Math.min(0.18, baseAlpha + maxBend * 0.085);
-      ctx.strokeStyle =
-        maxBend > 0.25 && i % 4 === 0
-          ? `rgba(22, 163, 74, ${(0.08 + maxBend * 0.08).toFixed(3)})`
-          : `rgba(15, 16, 19, ${alpha.toFixed(3)})`;
-      ctx.stroke();
-    }
-  };
-
-  let lastTs = performance.now();
-  const loop = (ts: number) => {
-    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-    lastTs = ts;
-    if (visible) renderFrame(dt);
-    if (!reduced && visible) {
-      rafId = requestAnimationFrame(loop);
-    } else {
-      rafId = null;
-    }
-  };
-
-  const startLoop = () => {
-    if (reduced || !visible || rafId !== null) return;
-    lastTs = performance.now();
-    rafId = requestAnimationFrame(loop);
-  };
-
-  const onMove = (ev: PointerEvent) => {
-    const r = hero.getBoundingClientRect();
-    targetX = ev.clientX - r.left;
-    targetY = ev.clientY - r.top;
-    targetStrength = 1;
-  };
-
-  const onLeave = () => {
-    targetStrength = 0;
-  };
-
-  resize();
-  renderFrame(0.016);
-  if (!reduced) startLoop();
-
-  window.addEventListener(
-    'resize',
-    () => {
-      resize();
-      renderFrame(0.001);
+      if (guideH) {
+        guideH.style.transform = `translate3d(0, ${snapY.toFixed(1)}px, 0)`;
+        guideH.classList.add('visible');
+      }
+      if (guideV) {
+        guideV.style.transform = `translate3d(${snapX.toFixed(1)}px, 0, 0)`;
+        guideV.classList.add('visible');
+      }
+      if (sgCoord) {
+        sgCoord.textContent = `x ${Math.round(snapX)} · y ${Math.round(snapY)}`;
+        sgCoord.style.transform = `translate3d(${Math.min(hr.width - 118, snapX + 10).toFixed(1)}px, ${Math.max(66, snapY - 22).toFixed(1)}px, 0)`;
+        sgCoord.classList.add('visible');
+      }
+      if (snapBox && bestEl) {
+        const er = bestEl.getBoundingClientRect();
+        const pad = 6;
+        snapBox.style.left = `${(er.left - hr.left - pad).toFixed(1)}px`;
+        snapBox.style.top = `${(er.top - hr.top - pad).toFixed(1)}px`;
+        snapBox.style.width = `${(er.width + pad * 2).toFixed(1)}px`;
+        snapBox.style.height = `${(er.height + pad * 2).toFixed(1)}px`;
+        snapBox.classList.add('visible');
+        if (sgDist) {
+          sgDist.textContent = edgeLabel;
+          sgDist.style.left = `${(er.right - hr.left - 34).toFixed(1)}px`;
+          sgDist.style.top = `${(er.top - hr.top - 24).toFixed(1)}px`;
+          sgDist.classList.add('visible');
+        }
+      } else {
+        snapBox?.classList.remove('visible');
+        sgDist?.classList.remove('visible');
+      }
     },
     { passive: true },
   );
-  hero.addEventListener('pointermove', onMove, { passive: true });
-  hero.addEventListener('pointerleave', onLeave, { passive: true });
 
-  if ('IntersectionObserver' in window) {
-    const io = new IntersectionObserver(
-      (entries) => {
-        visible = entries.some((e) => e.isIntersecting);
-        if (visible && !reduced) startLoop();
-      },
-      { threshold: 0.02 },
-    );
-    io.observe(hero);
+  hero.addEventListener('pointerleave', () => {
+    targetRx = 0;
+    targetRy = 0;
+    kickTilt();
+    if (slats) slats.style.transform = 'translate3d(0,0,0)';
+    hideGuides();
+  });
+
+  // Clicking the floating capsule manually advances the phrase with ripple
+  capsule?.addEventListener('click', () => {
+    if (capRipple) {
+      capRipple.classList.remove('pop');
+      void capRipple.offsetWidth;
+      capRipple.classList.add('pop');
+    }
+    showPhrase(phraseIdx + 1);
+    resetPhraseCycle();
+  });
+
+  // ---- 6. Autonomous Origami-A Cursor Accent Around Floating Capsule ----
+  if (!reduced && autoCursor && capsuleWrap && capsule) {
+    let flightId: number | null = null;
+    const runCursorSweep = () => {
+      if (!heroVisible || !capsuleWrap || !autoCursor) return;
+      const hr = hero.getBoundingClientRect();
+      const cr = capsule.getBoundingClientRect();
+      if (hr.width < 640 || cr.width < 100) return;
+
+      if (autoTrailSvg) {
+        autoTrailSvg.setAttribute('viewBox', `0 0 ${Math.round(hr.width)} ${Math.round(hr.height)}`);
+      }
+
+      const sx = cr.right - hr.left + 84;
+      const sy = cr.top - hr.top - 52;
+      const tx = cr.left - hr.left + cr.width * 0.72;
+      const ty = cr.top - hr.top + cr.height * 0.56;
+      const cx = (sx + tx) * 0.5 - 38;
+      const cy = Math.min(sy, ty) - 18;
+
+      autoCursor.classList.add('visible');
+      if (autoTrail) autoTrail.style.opacity = '1';
+      const start = performance.now();
+      const dur = 950;
+
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - start) / dur);
+        const e = 1 - Math.pow(1 - t, 3);
+        const inv = 1 - e;
+        const x = inv * inv * sx + 2 * inv * e * cx + e * e * tx;
+        const y = inv * inv * sy + 2 * inv * e * cy + e * e * ty;
+        autoCursor.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+
+        if (autoTrail) {
+          const tt = Math.max(0, e - 0.42);
+          const ti = 1 - tt;
+          const tailX = ti * ti * sx + 2 * ti * tt * cx + tt * tt * tx;
+          const tailY = ti * ti * sy + 2 * ti * tt * cy + tt * tt * ty;
+          const mx = (tailX + x) * 0.5;
+          const my = (tailY + y) * 0.5 - 6;
+          autoTrail.setAttribute('d', `M${tailX.toFixed(1)} ${tailY.toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)}`);
+          autoTrail.style.opacity = `${(0.85 * (1 - t * 0.45)).toFixed(2)}`;
+        }
+
+        if (t < 1) {
+          flightId = requestAnimationFrame(tick);
+        } else {
+          flightId = null;
+          if (capRipple) {
+            capRipple.classList.remove('pop');
+            void capRipple.offsetWidth;
+            capRipple.classList.add('pop');
+          }
+          showPhrase(phraseIdx + 1);
+          resetPhraseCycle();
+          window.setTimeout(() => {
+            if (autoTrail) autoTrail.style.opacity = '0';
+            autoCursor.classList.remove('visible');
+          }, 820);
+        }
+      };
+
+      if (flightId !== null) cancelAnimationFrame(flightId);
+      flightId = requestAnimationFrame(tick);
+    };
+
+    window.setTimeout(runCursorSweep, 2200);
+    window.setInterval(runCursorSweep, 5600);
   }
 }

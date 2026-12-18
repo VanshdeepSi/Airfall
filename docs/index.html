@@ -46,11 +46,11 @@
         "featureList": [
           "Free and open-source Skydive alternative built for Windows 10 & 11",
           "Reads native Windows UI controls accurately across 100% to 200% scaling",
-          "Instant native PowerPoint slide jumps and PDF, Word, Excel, and VS Code Go-To navigation",
-          "Pane-aware UIA ScrollPattern and local OCR scrolling with automatic stuck-scroll recovery",
+          "Jumps straight to exact pages, slides, or sections in documents, decks, and browsers",
+          "Pane-aware scrolling with local OCR and automatic stuck-scroll recovery",
           "Click-through overlays and read-only Guide mode",
           "English, Hindi, and Hinglish speech with switchable natural voices",
-          "Teach-by-demonstration .airfall skills that replay even after moving or resizing windows",
+          "Teach-by-demonstration skills that replay even after moving or resizing windows",
           "Code-level Mistake Firewall persisted locally in SQLite before execution",
           "Supports Gemini, OpenAI, Claude, OpenRouter ($0 free router), and offline Ollama",
           "Instant Esc x 2 hardware kill switch"
@@ -109,7 +109,7 @@
             "name": "Can I teach Airfall custom workflows or jump directly to slides and pages?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Tell Airfall \"watch how I do this\", click through a task once, and it saves a UI-anchored .airfall skill that still works even when you move or resize windows. For PowerPoint, PDFs, Office apps, and code editors, Airfall jumps straight to exact slides, pages, or lines instead of blindly scrolling."
+              "text": "Yes. Tell Airfall \"watch how I do this\", click through a task once, and it saves a UI-anchored .airfall skill that still works even when you move or resize windows. Airfall also jumps straight to exact pages, slides, or sections in documents, decks, and browsers instead of blindly scrolling."
             }
           }
         ]
@@ -117,8 +117,8 @@
     ]
   }
   </script>
-  <script type="module" crossorigin src="./assets/index-C4d-qErK.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DnwY17Lo.css">
+  <script type="module" crossorigin src="./assets/index-Dtd0KfPT.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-Db8hMA3Q.css">
 </head>
 <body>
   <!-- Full-Width 56px Frosted Sticky Header (Zero Overlapping Text) -->
@@ -170,40 +170,106 @@
   </aside>
 
   <main>
-    <!-- CINEMATIC PRODUCT HERO (ABOVE THE FOLD) -->
+    <!-- ICONIC 100svh EDITORIAL HERO (NO FEATURE TABS) -->
     <section class="hero-section" id="hero">
-      <div class="hero-light-field" aria-hidden="true"></div>
-      <div class="refraction-mesh" aria-hidden="true"></div>
-      <canvas class="hero-airflow-canvas" id="hero-airflow-canvas" aria-hidden="true"></canvas>
+      <div class="window-light-backdrop" aria-hidden="true">
+        <div class="window-light-slats"></div>
+        <div class="paper-grain"></div>
+      </div>
+
+      <!-- Interactive Precision Smart-Guides Layer -->
+      <div class="smart-guides" aria-hidden="true">
+        <div class="sg-line sg-h" id="sg-line-h"></div>
+        <div class="sg-line sg-v" id="sg-line-v"></div>
+        <div class="sg-snap-box" id="sg-snap-box"></div>
+        <span class="sg-label" id="sg-coord">x 0 &middot; y 0</span>
+        <span class="sg-label sg-dist" id="sg-dist"></span>
+      </div>
+
+      <!-- Autonomous Origami-A Cursor Accent -->
+      <svg class="hero-auto-trail" id="hero-auto-trail" viewBox="0 0 1440 900" fill="none" aria-hidden="true">
+        <path id="hero-auto-trail-path" d="" stroke="rgba(15, 16, 19, 0.28)" stroke-width="1.35" stroke-linecap="round"/>
+      </svg>
+      <div class="hero-auto-cursor" id="hero-auto-cursor" aria-hidden="true">
+        <svg viewBox="0 0 22 24" fill="none">
+          <path d="M3 2L18 11L11.2 12.6L8.2 20L3 2Z" fill="#0F1013" stroke="#F6F6F2" stroke-width="1.3" stroke-linejoin="round"/>
+          <path d="M3 2L11.2 12.6L8.2 20L3 2Z" fill="#52555E"/>
+        </svg>
+      </div>
 
       <div class="container hero-container">
         <div class="hero-head">
           <div class="top-meta-strip">
-            <span class="meta-ver"><span class="ver-dot" aria-hidden="true"></span>v1.1.0 &middot;</span>
             <span>Open-source Skydive alternative for Windows 10 &amp; 11 &middot; MIT &middot;</span>
             <a data-creator="portfolioUrl" href="https://portfolio.vanshdeepsb.workers.dev/" target="_blank" rel="noopener noreferrer">
               Made by Vanshdeep Singh &nearr;
             </a>
           </div>
 
-          <h1 class="hero-h1">Just say it.<br />Windows handles the rest.</h1>
+          <h1 class="hero-h1">
+            <span class="h1-line"><span class="h1-line-inner">Just say it.</span></span>
+            <span class="h1-line"><span class="h1-line-inner">Windows handles the rest.</span></span>
+          </h1>
 
           <p class="hero-lead">
-            Speak English, Hindi, or Hinglish for instant native app jumps, click-through overlays, and teachable <code>.airfall</code> skills &mdash; with any free API key.
+            Speak naturally in English, Hindi, or Hinglish. Airfall sees your screen, moves with pixel precision, and gets things done&mdash;free and open source.
           </p>
 
           <div class="hero-ctas">
-            <a class="btn-solid magnetic-btn" data-creator="latestReleaseUrl" href="https://github.com/VanshdeepSi/Airfall/releases/latest">
+            <a class="btn-solid magnetic-btn btn-bracketed" id="hero-dl-cta" data-creator="latestReleaseUrl" href="https://github.com/VanshdeepSi/Airfall/releases/latest">
+              <span class="cb tl" aria-hidden="true"></span>
+              <span class="cb tr" aria-hidden="true"></span>
+              <span class="cb bl" aria-hidden="true"></span>
+              <span class="cb br" aria-hidden="true"></span>
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 2.5V10.5M8 10.5L4.75 7.25M8 10.5L11.25 7.25M3 13.5H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              Download Airfall v1.1.0 (.exe)
+              Download Airfall (.exe)
             </a>
             <a class="btn-outline magnetic-btn" data-creator="repoUrl" href="https://github.com/VanshdeepSi/Airfall" target="_blank" rel="noopener noreferrer">
               Star on GitHub
             </a>
-            <a class="hero-link-quiet" href="#free-key">Get a Free Key in 60s &darr;</a>
+            <a class="hero-link-quiet" href="#free-key">Get a free key in 60s &darr;</a>
           </div>
+        </div>
+
+        <!-- Sculptural Floating 3D Airfall Command Capsule -->
+        <div class="hero-capsule-stage" id="hero-capsule-stage">
+          <div class="hero-3d-capsule" id="hero-3d-capsule" role="button" tabindex="0" aria-label="Cycle spoken Airfall phrase">
+            <span class="hero-capsule-ripple" id="hero-capsule-ripple" aria-hidden="true"></span>
+            <div class="hc-left">
+              <svg class="hc-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <polygon points="28,8 36,8 28.5,20 16,40" fill="currentColor"/>
+                <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
+                <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
+                <polygon points="16,40 19.2,56 10,56" fill="currentColor"/>
+                <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
+                <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="currentColor"/>
+                <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="currentColor"/>
+              </svg>
+              <canvas class="hc-wave" id="hero-capsule-wave" aria-hidden="true"></canvas>
+            </div>
+
+            <div class="hc-phrase-wrap">
+              <span class="hc-phrase" id="hero-capsule-phrase">Arrange my browser and notes side by side</span>
+            </div>
+
+            <div class="hc-right">
+              <span class="hc-status"><i aria-hidden="true"></i>Listening</span>
+              <span class="hc-hotkey"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>K</kbd></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: INTERACTIVE DESKTOP SHOWCASE ("SEE IT WORK") -->
+    <section class="studio-section showcase-section" id="see-it-work">
+      <div class="container">
+        <div class="sec-head showcase-head">
+          <span class="sec-kicker">SEE IT WORK</span>
+          <h2>Everyday tasks, handled on screen.</h2>
+          <p class="sec-sub">Pick a scenario below &mdash; or type your own command directly inside the Airfall bar.</p>
         </div>
 
         <!-- Centerpiece: Floating Windows 11 Desktop Stage -->
@@ -233,7 +299,7 @@
                 class="cap-input"
                 id="hero-prompt-input"
                 aria-label="Try typing an Airfall command"
-                value="Go to slide 30 in PowerPoint"
+                value="Arrange my browser and notes side by side"
                 placeholder="Type a command and press Enter..."
               />
               <span class="cap-caret" aria-hidden="true"></span>
@@ -259,12 +325,12 @@
               <div class="app-titlebar">
                 <div class="app-title-group">
                   <span class="app-dot" id="app-main-dot"></span>
-                  <div class="app-url" id="app-main-title">PowerPoint &mdash; Q4_Launch_Deck.pptx</div>
+                  <div class="app-url" id="app-main-title">Edge &mdash; Weekend Trip &amp; Weather</div>
                 </div>
                 <div class="app-sysbtns"><span>&minus;</span><span>&#9633;</span><span>&times;</span></div>
               </div>
               <div class="app-address-row">
-                <div class="address-pill" id="hero-address">Slide 1 of 45 &middot; Native COM Ready</div>
+                <div class="address-pill" id="hero-address">weather.local / weekend-forecast</div>
                 <button class="app-btn" id="hero-export-btn" type="button">Export PDF</button>
               </div>
               <div class="app-scroll-area" id="hero-list-area"></div>
@@ -272,7 +338,7 @@
 
             <div class="mica-app app-notes" id="app-notes">
               <div class="app-titlebar">
-                <div class="app-url" id="app-notes-title">Airfall Telemetry</div>
+                <div class="app-url" id="app-notes-title">Windows Notes</div>
                 <div class="app-sysbtns"><span>&minus;</span><span>&times;</span></div>
               </div>
               <div class="notes-body" id="hero-notes-body"></div>
@@ -285,7 +351,7 @@
             </svg>
             <div class="guide-pill" id="hero-guide-pill">Export PDF</div>
 
-            <div class="hero-status-chip" id="hero-status-chip">&lt;50ms Native Jump</div>
+            <div class="hero-status-chip" id="hero-status-chip">Side-by-side &amp; notes updated</div>
             <div class="hero-ripple" id="hero-ripple" aria-hidden="true">
               <span class="ring-a"></span>
               <span class="ring-b"></span>
@@ -306,26 +372,26 @@
                 <path d="M3 2L18 11L11.2 12.6L8.2 20L3 2Z" fill="#F7F6F2" stroke="#0B0C0F" stroke-width="1.35" stroke-linejoin="round"/>
                 <path d="M3 2L11.2 12.6L8.2 20L3 2Z" fill="#D1D5DB" fill-opacity="0.55"/>
               </svg>
-              <span class="hero-cursor-chip" id="hero-cursor-chip">Jump</span>
+              <span class="hero-cursor-chip" id="hero-cursor-chip">Snap</span>
             </div>
           </div>
 
           <!-- Compact Dark-Glass Scenario Chips Integrated Inside Stage Bottom Dock -->
           <div class="dock-scenarios" role="tablist" aria-label="Preset commands">
-            <button class="dock-chip active" type="button" role="tab" aria-selected="true" data-scenario="ppt">
-              <span>Jump to Slide 30 (PowerPoint)</span>
-              <span class="dock-bar"></span>
-            </button>
-            <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="teach">
-              <span>Watch Me Do It (.airfall)</span>
+            <button class="dock-chip active" type="button" role="tab" aria-selected="true" data-scenario="arrange">
+              <span>Arrange &amp; research</span>
               <span class="dock-bar"></span>
             </button>
             <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="guide">
-              <span>Highlight Export (Guide)</span>
+              <span>Highlight without clicking</span>
+              <span class="dock-bar"></span>
+            </button>
+            <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="teach">
+              <span>Teach once, replay anywhere</span>
               <span class="dock-bar"></span>
             </button>
             <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="hinglish">
-              <span>Hinglish: Naya note banao</span>
+              <span>Speak in Hinglish</span>
               <span class="dock-bar"></span>
             </button>
           </div>
@@ -334,11 +400,11 @@
           <div class="win-taskbar" aria-hidden="true">
             <div class="tb-icons">
               <span class="tb-win"></span>
-              <span class="tb-app active" id="tb-app-1">PowerPoint</span>
+              <span class="tb-app active" id="tb-app-1">Browser</span>
               <span class="tb-app" id="tb-app-2">Files</span>
               <span class="tb-app" id="tb-app-3">Notes</span>
             </div>
-            <div class="tb-tray">ENG &middot; v1.1.0 &middot; 12:15 PM</div>
+            <div class="tb-tray">ENG &middot; 12:15 PM</div>
           </div>
         </div>
       </div>
@@ -711,7 +777,7 @@
           </div>
           <div class="cmp-r">
             <div class="cmp-k">Workflow Learning &amp; Instant Jumps</div>
-            <div class="cmp-v win">Watch-Me-Once <code>.airfall</code> skills, Code-Level Mistake Firewall &amp; &lt;50ms PowerPoint/PDF jumps</div>
+            <div class="cmp-v win">Watch-once <code>.airfall</code> skills, Mistake Firewall &amp; instant jumps to pages, slides, or sections</div>
             <div class="cmp-v dim">Slow blind scrolling &amp; repeats the same mistakes every session</div>
           </div>
           <div class="cmp-r">
@@ -796,7 +862,7 @@
               <span>Can I teach Airfall custom workflows or jump directly to slides and pages?</span>
               <span class="faq-plus">+</span>
             </button>
-            <div class="faq-a"><p>Yes. Tell Airfall &ldquo;watch how I do this&rdquo;, click through a task once, and it saves a UI-anchored <code>.airfall</code> skill that still works even when you move or resize windows. For PowerPoint, PDFs, Office apps, and code editors, Airfall jumps straight to exact slides, pages, or lines instead of blindly scrolling.</p></div>
+            <div class="faq-a"><p>Yes. Tell Airfall &ldquo;watch how I do this&rdquo;, click through a task once, and it saves a UI-anchored <code>.airfall</code> skill that still works even when you move or resize windows. Airfall also jumps straight to exact pages, slides, or sections in documents, decks, and browsers instead of blindly scrolling.</p></div>
           </div>
         </div>
       </div>

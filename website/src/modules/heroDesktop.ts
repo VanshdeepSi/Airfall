@@ -1,6 +1,6 @@
-type ScenarioKey = 'ppt' | 'teach' | 'guide' | 'hinglish';
+type ScenarioKey = 'arrange' | 'guide' | 'teach' | 'hinglish';
 
-const SCENARIO_ORDER: ScenarioKey[] = ['ppt', 'teach', 'guide', 'hinglish'];
+const SCENARIO_ORDER: ScenarioKey[] = ['arrange', 'guide', 'teach', 'hinglish'];
 const CYCLE_MS = 6400;
 
 export function initHeroDesktop(): void {
@@ -45,7 +45,7 @@ export function initHeroDesktop(): void {
   let stepTimers: number[] = [];
   let typeTimer: number | null = null;
   let cycleTimer: number | null = null;
-  let activeKey: ScenarioKey = 'ppt';
+  let activeKey: ScenarioKey = 'arrange';
 
   const clearSteps = () => {
     for (const id of stepTimers) window.clearTimeout(id);
@@ -65,7 +65,6 @@ export function initHeroDesktop(): void {
     stepTimers.push(id);
   };
 
-  // Subtle parallax depth on monitor hover
   if (!reduced && monitor && workspace && capsule && wallpaper) {
     monitor.addEventListener(
       'pointermove',
@@ -73,9 +72,9 @@ export function initHeroDesktop(): void {
         const r = monitor.getBoundingClientRect();
         const nx = (ev.clientX - (r.left + r.width / 2)) / (r.width / 2);
         const ny = (ev.clientY - (r.top + r.height / 2)) / (r.height / 2);
-        wallpaper.style.transform = `translate3d(${(-nx * 7).toFixed(1)}px, ${(-ny * 5).toFixed(1)}px, 0)`;
-        workspace.style.transform = `translate3d(${(nx * 3.5).toFixed(1)}px, ${(ny * 2.5).toFixed(1)}px, 0)`;
-        capsule.style.transform = `translate3d(${(nx * 7).toFixed(1)}px, ${(ny * 4).toFixed(1)}px, 0)`;
+        wallpaper.style.transform = `translate3d(${(-nx * 6).toFixed(1)}px, ${(-ny * 4).toFixed(1)}px, 0)`;
+        workspace.style.transform = `translate3d(${(nx * 3).toFixed(1)}px, ${(ny * 2).toFixed(1)}px, 0)`;
+        capsule.style.transform = `translate3d(${(nx * 6).toFixed(1)}px, ${(ny * 3.5).toFixed(1)}px, 0)`;
       },
       { passive: true },
     );
@@ -133,7 +132,7 @@ export function initHeroDesktop(): void {
     toY: number,
     opts?: { duration?: number; click?: boolean; chip?: string; tone?: 'emerald' | 'amber' | 'white'; onArrive?: () => void },
   ) => {
-    const duration = reduced ? 0 : (opts?.duration ?? 460);
+    const duration = reduced ? 0 : (opts?.duration ?? 480);
     const sx = curX;
     const sy = curY;
     const cx = (sx + toX) * 0.5 + (toY >= sy ? 26 : -26);
@@ -159,7 +158,6 @@ export function initHeroDesktop(): void {
 
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
-      // Cubic ease-out
       const e = 1 - Math.pow(1 - t, 3);
       const inv = 1 - e;
       const x = inv * inv * sx + 2 * inv * e * cx + e * e * toX;
@@ -258,7 +256,7 @@ export function initHeroDesktop(): void {
 
   const resetWindowPosition = (instant = true) => {
     if (appMain) {
-      appMain.classList.remove('moved', 'is-ppt');
+      appMain.classList.remove('moved', 'snap-left');
       if (instant) {
         const prev = appMain.style.transition;
         appMain.style.transition = 'none';
@@ -272,215 +270,84 @@ export function initHeroDesktop(): void {
     appNotes?.classList.remove('focused', 'slide-in');
   };
 
-  // Scenario 1: Jump to Slide 30 (PowerPoint)
-  const playPpt = (customLabel?: string) => {
+  // Tab 1: Arrange & research (Browser + Notes snapped neatly side by side)
+  const playArrange = (customLabel?: string) => {
     setMode('drive');
     setTaskbar(1);
     eqEl?.classList.add('live');
     micEl?.classList.add('on');
     hideGuide();
     resetWindowPosition();
-    appMain?.classList.add('is-ppt');
-    if (mainDot) mainDot.dataset.tone = 'ppt';
-    if (mainTitle) mainTitle.textContent = 'PowerPoint — Q4_Launch_Deck.pptx';
-    if (addressEl) addressEl.textContent = 'Slide 1 of 45 · Native COM Ready';
-    if (notesTitle) notesTitle.textContent = 'Navigation Telemetry';
+    if (mainDot) mainDot.dataset.tone = 'browser';
+    if (mainTitle) mainTitle.textContent = 'Edge — Weekend Trip & Weather';
+    if (addressEl) addressEl.textContent = 'weather.local / weekend-forecast';
+    if (notesTitle) notesTitle.textContent = 'Windows Notes';
 
-    typeIntoPrompt(customLabel || 'Go to slide 30 in PowerPoint', Boolean(customLabel));
+    typeIntoPrompt(customLabel || 'Arrange my browser and notes side by side', Boolean(customLabel));
     setPhase('Listening', 'listening');
-    setStatus('Listening · PowerPoint active', 'neutral');
+    setStatus('Snapping Browser & Notes…', 'neutral');
 
     if (listArea) {
       listArea.innerHTML = `
-        <div class="ppt-shell">
-          <div class="ppt-rail">
-            <div class="ppt-thumb active" id="ppt-t1"><span>01</span><i></i></div>
-            <div class="ppt-thumb" id="ppt-t2"><span>02</span><i></i></div>
-            <div class="ppt-dots">&middot;&middot;&middot;</div>
-            <div class="ppt-thumb" id="ppt-t30"><span>30</span><i></i></div>
-            <div class="ppt-thumb" id="ppt-t31"><span>31</span><i></i></div>
-          </div>
-          <div class="ppt-canvas" id="ppt-canvas">
-            <span class="ppt-slide-num" id="ppt-slide-num">SLIDE 01 / 45</span>
-            <h4 id="ppt-slide-title">Q4 Product Launch Overview</h4>
-            <div class="ppt-bars">
-              <span style="width:78%"></span>
-              <span style="width:52%"></span>
-            </div>
-            <div class="ppt-chart" id="ppt-chart">
-              <i style="height:34%"></i><i style="height:48%"></i><i style="height:64%"></i><i style="height:90%"></i>
-            </div>
-          </div>
-        </div>`;
+        <div class="app-list-item" id="arr-row-0"><span>Saturday — Clear skies, 24°C</span><span class="badge-muted">High</span></div>
+        <div class="app-list-item" id="arr-row-1"><span>Sunday — Light breeze, 22°C</span><span class="badge-muted">Mild</span></div>
+        <div class="app-list-item" id="arr-row-2"><span>Hilltop Cafe — Open 9 AM–8 PM</span><span class="badge-muted">Saved</span></div>`;
     }
-
     if (notesBody) {
       notesBody.innerHTML = `
-        <div class="note-line done">Process: POWERPNT.EXE</div>
-        <div class="note-line" id="ppt-log-route">Waiting for target slide...</div>
-        <div class="note-line" id="ppt-log-time">Zero wheel-scrolling</div>`;
+        <div class="note-line" id="arr-n1">Packing list waiting…</div>
+        <div class="note-line" id="arr-n2"></div>`;
+    }
+
+    if (appMain) {
+      appMain.style.transform = 'translate3d(18px, 6px, 0)';
     }
 
     after(240, () => {
-      setPhase('Grounding', 'listening');
-      const [tx, ty] = relCenter(document.getElementById('ppt-t30'), 0.55, 0.5);
-      flyCursor(tx, ty, { duration: 420, chip: 'Jump', tone: 'emerald' });
-    });
-
-    after(780, () => {
       setPhase('Acting', 'listening');
-      document.getElementById('ppt-t1')?.classList.remove('active');
-      document.getElementById('ppt-t30')?.classList.add('active');
-      const canvas = document.getElementById('ppt-canvas');
-      canvas?.classList.remove('snap');
-      void canvas?.offsetWidth;
-      canvas?.classList.add('snap');
-      const num = document.getElementById('ppt-slide-num');
-      const title = document.getElementById('ppt-slide-title');
-      const route = document.getElementById('ppt-log-route');
-      const time = document.getElementById('ppt-log-time');
-      if (num) num.textContent = 'SLIDE 30 / 45';
-      if (title) title.textContent = 'Revenue Mix & Regional Metrics';
-      if (addressEl) addressEl.textContent = 'Slide 30 of 45 · GotoSlide(30)';
-      if (route) {
-        route.textContent = 'Tier A COM · ActiveWindow.View.GotoSlide(30)';
-        route.classList.add('done');
-      }
-      if (time) {
-        time.textContent = 'Latency: 38ms · Verified';
-        time.classList.add('done');
-      }
-      const [cx, cy] = relCenter(canvas, 0.52, 0.52);
-      popRipple(cx, cy, 'emerald');
-      setPhase('Verified', 'verified');
-      setStatus('<50ms Native Jump · Slide 30 / 45', 'emerald');
-    });
-  };
-
-  // Scenario 2: Watch Me Do It (.airfall) — Record 3 clicks, move window, replay on moved coords
-  const playTeach = (customLabel?: string) => {
-    setMode('drive');
-    setTaskbar(2);
-    eqEl?.classList.remove('live');
-    micEl?.classList.remove('on');
-    hideGuide();
-    resetWindowPosition();
-    if (mainDot) mainDot.dataset.tone = 'teach';
-    if (mainTitle) mainTitle.textContent = 'Documents — Export Workflow';
-    if (addressEl) addressEl.textContent = 'Files > Reports > Quarterly_Export';
-    if (notesTitle) notesTitle.textContent = 'Skill Recorder (.airfall)';
-
-    typeIntoPrompt(customLabel || 'Watch how I export this report', Boolean(customLabel));
-    setPhase('Recording · 0 steps', 'recording');
-    setStatus('Recording · Click through once', 'amber');
-
-    if (listArea) {
-      listArea.innerHTML = `
-        <div class="teach-menubar">
-          <button type="button" class="teach-btn" id="teach-file">File</button>
-          <button type="button" class="teach-btn" id="teach-export">Export</button>
-          <button type="button" class="teach-btn primary" id="teach-save">Save PDF</button>
-        </div>
-        <div class="app-list-item"><span>Q4_Board_Deck.pptx</span><span class="badge-muted" id="teach-row-badge">UIA anchored</span></div>
-        <div class="app-list-item"><span>Relative anchor: (rel_x, rel_y)</span><span class="badge-muted" id="teach-anchor">Ready</span></div>`;
-    }
-    if (notesBody) {
-      notesBody.innerHTML = `
-        <div class="note-line" id="teach-s1">1. Waiting for File click...</div>
-        <div class="note-line" id="teach-s2">2. Waiting for Export click...</div>
-        <div class="note-line" id="teach-s3">3. Waiting for Save PDF...</div>`;
-    }
-
-    after(260, () => {
-      const [x1, y1] = relCenter(document.getElementById('teach-file'));
-      flyCursor(x1, y1, {
-        duration: 360,
+      const [bx, by] = relCenter(appMain, 0.42, 0.08);
+      flyCursor(bx, by, {
+        duration: 420,
         click: true,
-        chip: 'Record',
-        tone: 'amber',
+        chip: 'Snap',
+        tone: 'emerald',
         onArrive: () => {
-          document.getElementById('teach-file')?.classList.add('lit-amber');
-          const s1 = document.getElementById('teach-s1');
-          if (s1) {
-            s1.textContent = '1. Captured: Click "File"';
-            s1.classList.add('done-amber');
+          if (appMain) {
+            appMain.classList.add('snap-left');
+            appMain.style.transform = 'translate3d(0, 0, 0)';
           }
-          setPhase('Recording · 1 step', 'recording');
+          appNotes?.classList.add('focused');
         },
       });
     });
 
     after(880, () => {
-      const [x2, y2] = relCenter(document.getElementById('teach-export'));
-      flyCursor(x2, y2, {
-        duration: 340,
+      const [nx, ny] = relCenter(document.getElementById('arr-row-0'), 0.55, 0.5);
+      flyCursor(nx, ny, {
+        duration: 400,
         click: true,
-        chip: 'Record',
-        tone: 'amber',
-        onArrive: () => {
-          document.getElementById('teach-export')?.classList.add('lit-amber');
-          const s2 = document.getElementById('teach-s2');
-          if (s2) {
-            s2.textContent = '2. Captured: Click "Export"';
-            s2.classList.add('done-amber');
-          }
-          setPhase('Recording · 2 steps', 'recording');
-        },
-      });
-    });
-
-    after(1500, () => {
-      const [x3, y3] = relCenter(document.getElementById('teach-save'));
-      flyCursor(x3, y3, {
-        duration: 340,
-        click: true,
-        chip: 'Record',
-        tone: 'amber',
-        onArrive: () => {
-          document.getElementById('teach-save')?.classList.add('lit-amber');
-          const s3 = document.getElementById('teach-s3');
-          if (s3) {
-            s3.textContent = '3. Saved: export-pdf.airfall';
-            s3.classList.add('done-amber');
-          }
-          setPhase('Recording · 3 steps', 'recording');
-          setStatus('Saved export-pdf.airfall · Moving window…', 'amber');
-        },
-      });
-    });
-
-    // Window visibly moves to a new position on screen
-    after(2350, () => {
-      document.querySelectorAll('.teach-btn').forEach((b) => b.classList.remove('lit-amber'));
-      if (appMain) {
-        appMain.classList.add('moved');
-        appMain.style.transform = 'translate3d(8px, 14px, 0)';
-      }
-      const anc = document.getElementById('teach-anchor');
-      if (anc) anc.textContent = 'Window moved +8, +14';
-      setPhase('Replaying .airfall', 'listening');
-    });
-
-    // Replay accurately onto the moved Save PDF button!
-    after(3150, () => {
-      const [rx, ry] = relCenter(document.getElementById('teach-save'));
-      flyCursor(rx, ry, {
-        duration: 460,
-        click: true,
-        chip: 'Replay',
+        chip: 'Copy',
         tone: 'emerald',
         onArrive: () => {
-          document.getElementById('teach-save')?.classList.add('lit-green');
-          const badge = document.getElementById('teach-row-badge');
-          if (badge) badge.textContent = 'Replayed 1:1';
-          setPhase('Verified', 'verified');
-          setStatus('Skill Replayed · .airfall lock', 'emerald');
+          document.getElementById('arr-row-0')?.classList.add('selected');
+          const n1 = document.getElementById('arr-n1');
+          const n2 = document.getElementById('arr-n2');
+          if (n1) {
+            n1.textContent = '• Sat 24°C, Sun 22°C — clear weekend';
+            n1.classList.add('done');
+          }
+          if (n2) {
+            n2.textContent = '• Light jacket + sunglasses';
+            n2.classList.add('done');
+          }
+          setPhase('Done', 'verified');
+          setStatus('Side-by-side & notes updated', 'emerald');
         },
       });
     });
   };
 
-  // Scenario 3: Highlight Export (Guide Mode) — Click-through vector bracket + label strictly above
+  // Tab 2: Highlight without clicking (Guide Mode)
   const playGuide = (customLabel?: string) => {
     setMode('guide');
     setTaskbar(1);
@@ -488,28 +355,26 @@ export function initHeroDesktop(): void {
     micEl?.classList.remove('on');
     resetWindowPosition();
     if (mainDot) mainDot.dataset.tone = 'guide';
-    if (mainTitle) mainTitle.textContent = 'Analytics Studio — Monthly Report';
-    if (addressEl) addressEl.textContent = 'analytics.local / monthly-report';
-    if (notesTitle) notesTitle.textContent = 'Guide Mode (Read-Only)';
+    if (mainTitle) mainTitle.textContent = 'Documents — Quarterly Report';
+    if (addressEl) addressEl.textContent = 'documents.local / monthly-overview';
+    if (notesTitle) notesTitle.textContent = 'Windows Notes';
 
-    typeIntoPrompt(customLabel || 'Highlight Export PDF button', Boolean(customLabel));
+    typeIntoPrompt(customLabel || 'Show me where Export PDF is', Boolean(customLabel));
     setPhase('Guide', 'guide');
     setStatus('Guide active — cursor stays yours', 'emerald');
 
     if (listArea) {
       listArea.innerHTML = `
-        <div class="app-list-item"><span>Quarterly Revenue Totals.xlsx</span><span class="badge-muted">Verified</span></div>
-        <div class="app-list-item"><span>Customer Retention Breakdown</span><span class="badge-muted">Ready</span></div>
-        <div class="app-list-item"><span>Regional Summary.csv</span><span class="badge-muted">Synced</span></div>`;
+        <div class="app-list-item"><span>Quarterly Summary.xlsx</span><span class="badge-muted">Ready</span></div>
+        <div class="app-list-item"><span>Customer Highlights</span><span class="badge-muted">Ready</span></div>
+        <div class="app-list-item"><span>Regional Overview.csv</span><span class="badge-muted">Synced</span></div>`;
     }
     if (notesBody) {
       notesBody.innerHTML = `
-        <div class="note-line done">Click-through overlay active</div>
-        <div class="note-line">Pointer control stays 100% yours</div>
-        <div class="note-line">Zero clicks sent by Airfall</div>`;
+        <div class="note-line done">Click-through highlight only</div>
+        <div class="note-line">Pointer control stays yours</div>`;
     }
 
-    // Park cursor neatly away while bracket & arrow animate onto Export PDF
     after(160, () => {
       syncSvgBoxes();
       if (!workspace || !exportBtn) return;
@@ -539,11 +404,117 @@ export function initHeroDesktop(): void {
       }
       guideSvg?.classList.add('visible');
       guidePill?.classList.add('visible');
-      flyCursor(92, Math.max(150, wr.height - 52), { duration: 420, chip: 'Parked', tone: 'white' });
+      flyCursor(88, Math.max(150, wr.height - 52), { duration: 420, chip: 'Parked', tone: 'white' });
     });
   };
 
-  // Scenario 4: Hinglish: Naya note banao — live character-by-character typing
+  // Tab 3: Teach once, replay anywhere
+  const playTeach = (customLabel?: string) => {
+    setMode('drive');
+    setTaskbar(2);
+    eqEl?.classList.remove('live');
+    micEl?.classList.remove('on');
+    hideGuide();
+    resetWindowPosition();
+    if (mainDot) mainDot.dataset.tone = 'teach';
+    if (mainTitle) mainTitle.textContent = 'Files — Report Export';
+    if (addressEl) addressEl.textContent = 'Documents > Reports > Export';
+    if (notesTitle) notesTitle.textContent = 'Saved Steps';
+
+    typeIntoPrompt(customLabel || 'Watch how I save this as PDF', Boolean(customLabel));
+    setPhase('Recording', 'recording');
+    setStatus('Click through once to teach', 'neutral');
+
+    if (listArea) {
+      listArea.innerHTML = `
+        <div class="teach-menubar">
+          <button type="button" class="teach-btn" id="teach-file">File</button>
+          <button type="button" class="teach-btn" id="teach-export">Export</button>
+          <button type="button" class="teach-btn primary" id="teach-save">Save</button>
+        </div>
+        <div class="app-list-item"><span>Project_Overview.docx</span><span class="badge-muted" id="teach-row-badge">Ready</span></div>
+        <div class="app-list-item"><span>Window position</span><span class="badge-muted" id="teach-anchor">Original</span></div>`;
+    }
+    if (notesBody) {
+      notesBody.innerHTML = `
+        <div class="note-line" id="teach-s1">1. File</div>
+        <div class="note-line" id="teach-s2">2. Export</div>
+        <div class="note-line" id="teach-s3">3. Save</div>`;
+    }
+
+    after(240, () => {
+      const [x1, y1] = relCenter(document.getElementById('teach-file'));
+      flyCursor(x1, y1, {
+        duration: 360,
+        click: true,
+        chip: 'Step 1',
+        tone: 'white',
+        onArrive: () => {
+          document.getElementById('teach-file')?.classList.add('lit-active');
+          document.getElementById('teach-s1')?.classList.add('done');
+        },
+      });
+    });
+
+    after(860, () => {
+      const [x2, y2] = relCenter(document.getElementById('teach-export'));
+      flyCursor(x2, y2, {
+        duration: 340,
+        click: true,
+        chip: 'Step 2',
+        tone: 'white',
+        onArrive: () => {
+          document.getElementById('teach-export')?.classList.add('lit-active');
+          document.getElementById('teach-s2')?.classList.add('done');
+        },
+      });
+    });
+
+    after(1480, () => {
+      const [x3, y3] = relCenter(document.getElementById('teach-save'));
+      flyCursor(x3, y3, {
+        duration: 340,
+        click: true,
+        chip: 'Saved',
+        tone: 'emerald',
+        onArrive: () => {
+          document.getElementById('teach-save')?.classList.add('lit-active');
+          document.getElementById('teach-s3')?.classList.add('done');
+          setStatus('Saved routine — moving window…', 'neutral');
+        },
+      });
+    });
+
+    after(2320, () => {
+      document.querySelectorAll('.teach-btn').forEach((b) => b.classList.remove('lit-active'));
+      if (appMain) {
+        appMain.classList.add('moved');
+        appMain.style.transform = 'translate3d(10px, 14px, 0)';
+      }
+      const anc = document.getElementById('teach-anchor');
+      if (anc) anc.textContent = 'Moved';
+      setPhase('Replaying', 'listening');
+    });
+
+    after(3120, () => {
+      const [rx, ry] = relCenter(document.getElementById('teach-save'));
+      flyCursor(rx, ry, {
+        duration: 460,
+        click: true,
+        chip: 'Replay',
+        tone: 'emerald',
+        onArrive: () => {
+          document.getElementById('teach-save')?.classList.add('lit-green');
+          const badge = document.getElementById('teach-row-badge');
+          if (badge) badge.textContent = 'Replayed';
+          setPhase('Done', 'verified');
+          setStatus('Replayed on moved window', 'emerald');
+        },
+      });
+    });
+  };
+
+  // Tab 4: Speak in Hinglish
   const playHinglish = (customLabel?: string) => {
     setMode('drive');
     setTaskbar(3);
@@ -552,20 +523,20 @@ export function initHeroDesktop(): void {
     hideGuide();
     resetWindowPosition();
     if (mainDot) mainDot.dataset.tone = 'hinglish';
-    if (mainTitle) mainTitle.textContent = 'Edge — Sprint Planning Board';
-    if (addressEl) addressEl.textContent = 'workspace.local / sprint-notes';
-    if (notesTitle) notesTitle.textContent = 'Windows Notes · Active';
+    if (mainTitle) mainTitle.textContent = 'Edge — Reading List';
+    if (addressEl) addressEl.textContent = 'workspace.local / sprint-plan';
+    if (notesTitle) notesTitle.textContent = 'Windows Notes';
     appNotes?.classList.add('focused', 'slide-in');
 
-    typeIntoPrompt(customLabel || 'Naya note banao aur tasks likho', Boolean(customLabel));
+    typeIntoPrompt(customLabel || 'Browser kholo aur naya note banao', Boolean(customLabel));
     setPhase('Listening', 'listening');
     setStatus('Hinglish voice active', 'neutral');
 
     if (listArea) {
       listArea.innerHTML = `
-        <div class="app-list-item"><span>Design Polish Checklist</span><span class="badge-muted">Open</span></div>
-        <div class="app-list-item"><span>v1.1.0 Release Packaging Notes</span><span class="badge-muted">Open</span></div>
-        <div class="app-list-item"><span>Voice &amp; .airfall Verification</span><span class="badge-muted">Done</span></div>`;
+        <div class="app-list-item"><span>Design Review Checklist</span><span class="badge-muted">Open</span></div>
+        <div class="app-list-item"><span>Weekly Goals Summary</span><span class="badge-muted">Open</span></div>
+        <div class="app-list-item"><span>Reference Reading PDF</span><span class="badge-muted">Saved</span></div>`;
     }
     if (notesBody) {
       notesBody.innerHTML = `
@@ -582,11 +553,11 @@ export function initHeroDesktop(): void {
         chip: 'Type',
         tone: 'emerald',
         onArrive: () => {
-          setPhase('Acting', 'listening');
+          setPhase('Typing', 'listening');
           const lines = [
-            { id: 'hn-l1', text: '• Publish v1.1.0 installer release' },
-            { id: 'hn-l2', text: '• Test Hindi & Hinglish voice commands' },
-            { id: 'hn-l3', text: '• Save Export workflow as .airfall skill' },
+            { id: 'hn-l1', text: '• Review design updates by 5 PM' },
+            { id: 'hn-l2', text: '• Export report PDF for tomorrow' },
+            { id: 'hn-l3', text: '• Reply to team feedback notes' },
           ];
           let li = 0;
           let ci = 0;
@@ -597,8 +568,8 @@ export function initHeroDesktop(): void {
                 window.clearInterval(typeTimer);
                 typeTimer = null;
               }
-              setPhase('Verified', 'verified');
-              setStatus('Hinglish voice typed to Notes', 'emerald');
+              setPhase('Done', 'verified');
+              setStatus('Typed to Notes in Hinglish', 'emerald');
               return;
             }
             ci += 2;
@@ -632,9 +603,9 @@ export function initHeroDesktop(): void {
     });
 
     syncSvgBoxes();
-    if (key === 'ppt') playPpt(customLabel);
-    else if (key === 'teach') playTeach(customLabel);
+    if (key === 'arrange') playArrange(customLabel);
     else if (key === 'guide') playGuide(customLabel);
+    else if (key === 'teach') playTeach(customLabel);
     else playHinglish(customLabel);
   }
 
@@ -661,11 +632,11 @@ export function initHeroDesktop(): void {
     ev.preventDefault();
     const raw = (promptInput?.value || '').trim();
     const q = raw.toLowerCase();
-    let matched: ScenarioKey = 'ppt';
-    if (q.includes('watch') || q.includes('teach') || q.includes('record') || q.includes('skill') || q.includes('.airfall')) matched = 'teach';
-    else if (q.includes('export') || q.includes('guide') || q.includes('highlight')) matched = 'guide';
-    else if (q.includes('note') || q.includes('naya') || q.includes('likho') || q.includes('hinglish')) matched = 'hinglish';
-    else if (q.includes('slide') || q.includes('ppt') || q.includes('powerpoint') || q.includes('jump')) matched = 'ppt';
+    let matched: ScenarioKey = 'arrange';
+    if (q.includes('export') || q.includes('guide') || q.includes('highlight') || q.includes('show')) matched = 'guide';
+    else if (q.includes('watch') || q.includes('teach') || q.includes('record') || q.includes('save') || q.includes('replay')) matched = 'teach';
+    else if (q.includes('note') || q.includes('naya') || q.includes('banao') || q.includes('hinglish') || q.includes('kholo')) matched = 'hinglish';
+    else matched = 'arrange';
     promptInput?.blur();
     applyScenario(matched, raw || undefined);
     restartCycle();
@@ -673,6 +644,6 @@ export function initHeroDesktop(): void {
 
   window.addEventListener('resize', syncSvgBoxes, { passive: true });
   setCursorInstant(90, 118);
-  applyScenario('ppt');
+  applyScenario('arrange');
   restartCycle();
 }
