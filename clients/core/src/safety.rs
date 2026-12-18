@@ -17,8 +17,11 @@ pub struct KillSwitch {
 
 impl KillSwitch {
     pub fn new() -> Self {
+        Self::with_window(0.45)
+    }
+    pub fn with_window(window_s: f64) -> Self {
         KillSwitch {
-            window_s: 1.0,
+            window_s,
             last_escape: None,
             reason: None,
         }
@@ -126,12 +129,14 @@ impl InputArbiter {
     }
 }
 
-/// What a client without UI answers to `confirm.request`.
+/// How a client answers `confirm.request`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConfirmPolicy {
     #[default]
     Deny,
     Approve,
+    /// Handled asynchronously by a UI confirmation prompt via `send_confirm_reply`.
+    Deferred,
 }
 
 /// May a command with `cmd_mode` run in a session in `session_mode`?
@@ -171,11 +176,11 @@ mod tests {
     }
 
     #[test]
-    fn escape_twice_within_a_second_kills() {
+    fn escape_twice_within_450ms_kills() {
         let mut a = InputArbiter::new();
         assert_eq!(a.observe(key(true, 0.0), false), Decision::Ignore);
-        assert_eq!(a.observe(key(true, 1.5), false), Decision::Ignore); // too slow: starts again
-        assert_eq!(a.observe(key(true, 2.2), true), Decision::KillAll);
+        assert_eq!(a.observe(key(true, 0.65), false), Decision::Ignore); // >450ms: restarts window
+        assert_eq!(a.observe(key(true, 0.95), true), Decision::KillAll); // 300ms <= 450ms: kills
         assert!(a.kill.stopped());
     }
 

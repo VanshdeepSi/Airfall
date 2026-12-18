@@ -82,6 +82,15 @@ class OpenAIResponses:
                     if kind == "response.output_text.delta":
                         self.timing.mark_token()
                         yield event["delta"]
+                    elif kind == "response.output_item.done":
+                        item = event.get("item") or {}
+                        if isinstance(item, dict) and item.get("type") == "function_call" and item.get("name"):
+                            try:
+                                fn_args = json.loads(item.get("arguments") or "{}")
+                            except ValueError:
+                                fn_args = {}
+                            self.timing.mark_token()
+                            yield "\n" + json.dumps({"tool": item["name"], "id": item.get("call_id", ""), "args": fn_args}) + "\n"
                     elif kind == "response.completed":
                         self.timing.mark_done()
                         usage = event["response"].get("usage") or {}

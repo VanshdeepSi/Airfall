@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" fill="none">
+  <defs>
+    <pattern id="grid-dark" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow-dark" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0A0B0E" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="320" rx="16" fill="#0A0B0E"/>
+  <rect width="1200" height="320" rx="16" fill="url(#grid-dark)"/>
+  <rect width="1200" height="320" rx="16" fill="url(#glow-dark)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1.5"/>
+
+  <!-- Subtle architectural corner ticks -->
+  <path d="M28 42V28H42" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+  <path d="M1172 42V28H1158" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+  <path d="M28 278V292H42" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+  <path d="M1172 278V292H1158" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+
+  <!-- Canonical Origami A Mark -->
+  <g transform="translate(310, 82) scale(1.65)">
+    <polygon points="28,8 36,8 28.5,20 16,40" fill="#F7F6F2"/>
+    <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
+    <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
+    <polygon points="16,40 19.2,56 10,56" fill="#F7F6F2"/>
+    <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
+    <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="#F7F6F2"/>
+    <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="#F7F6F2"/>
+  </g>
+
+  <!-- Wordmark + Subtitle -->
+  <text x="456" y="152" fill="#F7F6F2" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="78" font-weight="700" letter-spacing="-3">Airfall</text>
+  <line x1="458" y1="176" x2="880" y2="176" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1"/>
+  <text x="458" y="210" fill="#9CA3AF" font-family="'Inter', 'Segoe UI', system-ui, sans-serif" font-size="22" font-weight="500" letter-spacing="-0.2">Free, Open-Source Skydive Alternative for Windows 10 &amp; 11</text>
+
+  <!-- Minimal bottom status telemetry line -->
+  <circle cx="462" cy="246" r="4" fill="#22C55E"/>
+  <text x="476" y="250" fill="#9CA3AF" font-family="'JetBrains Mono', Consolas, monospace" font-size="13" letter-spacing="0.8">NATIVE WIN32 &#183; VOICE + VISION &#183; 60FPS OVERLAYS &#183; MULTI-LLM BYOK &#183; MIT</text>
+</svg>

@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" fill="none">
+  <defs>
+    <pattern id="sg" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="srad" cx="50%" cy="32%" r="60%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0A0B0E" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="640" fill="#0A0B0E"/>
+  <rect width="1280" height="640" fill="url(#sg)"/>
+  <rect width="1280" height="640" fill="url(#srad)"/>
+
+  <!-- Precision corner brackets framing the card -->
+  <path d="M48 76V48H76" stroke="#F7F6F2" stroke-opacity="0.35" stroke-width="1.5"/>
+  <path d="M1232 76V48H1204" stroke="#F7F6F2" stroke-opacity="0.35" stroke-width="1.5"/>
+  <path d="M48 564V592H76" stroke="#F7F6F2" stroke-opacity="0.35" stroke-width="1.5"/>
+  <path d="M1232 564V592H1204" stroke="#F7F6F2" stroke-opacity="0.35" stroke-width="1.5"/>
+
+  <!-- Top eyebrow -->
+  <rect x="96" y="92" width="430" height="30" rx="15" fill="#111216" stroke="#FFFFFF" stroke-opacity="0.12"/>
+  <circle cx="116" cy="107" r="4" fill="#22C55E"/>
+  <text x="130" y="111" fill="#9CA3AF" font-family="'JetBrains Mono', Consolas, monospace" font-size="12" letter-spacing="1.2">FREE &#183; OPEN SOURCE &#183; WINDOWS 10 &amp; 11</text>
+
+  <!-- Origami A + Headline -->
+  <g transform="translate(96, 166) scale(1.75)">
+    <polygon points="28,8 36,8 28.5,20 16,40" fill="#F7F6F2"/>
+    <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
+    <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
+    <polygon points="16,40 19.2,56 10,56" fill="#F7F6F2"/>
+    <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
+    <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="#F7F6F2"/>
+    <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="#F7F6F2"/>
+  </g>
+
+  <text x="236" y="232" fill="#F7F6F2" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="68" font-weight="700" letter-spacing="-2.5">Airfall</text>
+  <text x="96" y="328" fill="#F7F6F2" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="52" font-weight="700" letter-spacing="-2">Speak to Windows. Watch it move.</text>
+  <text x="96" y="378" fill="#9CA3AF" font-family="'Inter', 'Segoe UI', system-ui, sans-serif" font-size="24" font-weight="400">The free, open-source Skydive alternative &#8212; native voice, vision &amp; 60fps overlays.</text>
+
+  <!-- Simulated 46px Command Capsule Preview at Bottom -->
+  <rect x="96" y="446" width="1088" height="68" rx="14" fill="#111216" stroke="#FFFFFF" stroke-opacity="0.14"/>
+  <circle cx="132" cy="480" r="5" fill="#22C55E"/>
+  <g transform="translate(152, 466) scale(0.45)">
+    <polygon points="28,8 36,8 28.5,20 16,40" fill="#F7F6F2"/>
+    <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
+    <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
+    <polygon points="16,40 19.2,56 10,56" fill="#F7F6F2"/>
+    <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
+    <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="#F7F6F2"/>
+    <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="#F7F6F2"/>
+  </g>
+  <!-- 5-bar waveform -->
+  <rect x="198" y="476" width="2" height="8" rx="1" fill="#22C55E"/>
+  <rect x="204" y="470" width="2" height="20" rx="1" fill="#22C55E"/>
+  <rect x="210" y="466" width="2" height="28" rx="1" fill="#22C55E"/>
+  <rect x="216" y="471" width="2" height="18" rx="1" fill="#22C55E"/>
+  <rect x="222" y="475" width="2" height="10" rx="1" fill="#22C55E"/>
+
+  <text x="248" y="486" fill="#F7F6F2" font-family="'Inter', 'Segoe UI', system-ui, sans-serif" font-size="18" font-weight="400">Open the browser and compare Q4 weather trends</text>
+
+  <!-- Right segmented modes -->
+  <rect x="814" y="462" width="234" height="36" rx="8" fill="#0A0B0E" stroke="#FFFFFF" stroke-opacity="0.1"/>
+  <rect x="818" y="466" width="58" height="28" rx="6" fill="#F7F6F2"/>
+  <text x="832" y="485" fill="#0A0B0E" font-family="'Inter', sans-serif" font-size="13" font-weight="600">Drive</text>
+  <text x="888" y="485" fill="#9CA3AF" font-family="'Inter', sans-serif" font-size="13">Guide</text>
+  <text x="942" y="485" fill="#9CA3AF" font-family="'Inter', sans-serif" font-size="13">Watch</text>
+  <text x="1002" y="485" fill="#9CA3AF" font-family="'Inter', sans-serif" font-size="13">Dry</text>
+
+  <rect x="1062" y="462" width="96" height="36" rx="8" fill="#181A20" stroke="#22C55E" stroke-opacity="0.45"/>
+  <circle cx="1084" cy="480" r="4" fill="#22C55E"/>
+  <text x="1096" y="485" fill="#F7F6F2" font-family="'Inter', sans-serif" font-size="13" font-weight="600">Live</text>
+
+  <!-- Footer bar metadata -->
+  <text x="96" y="556" fill="#9CA3AF" font-family="'JetBrains Mono', Consolas, monospace" font-size="13" letter-spacing="0.6">MULTI-LLM BYOK: GEMINI 4 &#183; OPENAI &#183; CLAUDE &#183; OPENROUTER ($0) &#183; OFFLINE OLLAMA</text>
+</svg>

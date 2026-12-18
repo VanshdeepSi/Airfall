@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import AsyncIterator, Sequence
 
@@ -9,14 +10,58 @@ from ..redact import redact_provider_text
 from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
+DEFAULT_FAST_MODEL = "gemini-4-hydrogen"
+HIGH_INTELLIGENCE_MODELS = ("gemini-4-neon", "gemini-4-carbon")
+LIVE_MODEL = "gemini-4-live"
+GEMINI_4_MODELS = (DEFAULT_FAST_MODEL, *HIGH_INTELLIGENCE_MODELS, LIVE_MODEL)
+VALID_THINKING_LEVELS = ("low", "medium", "high")
+_BILLING_MARKERS = (
+    "billing",
+    "credit",
+    "paid",
+    "tier",
+    "quota",
+    "permission_denied",
+    "failed_precondition",
+    "resource_exhausted",
+    "http 402",
+    "http 403",
+    "not enabled",
+    "free tier",
+)
 
-def default_thinking(model: str) -> dict | None:
-    """Lowest-latency thinking setting for a control loop.
+
+def normalize_thinking_level(level: str | None, *, default: str = "low") -> str:
+    raw = (level or "").strip().lower()
+    if raw in VALID_THINKING_LEVELS:
+        return raw
+    return default
+
+
+def format_gemini_billing_error(message: str, model: str) -> str:
+    """Clarify billing/tier errors for paid Gemini 4 planners without silent fallback."""
+    clean_model = (model or "").removeprefix("models/")
+    if clean_model not in HIGH_INTELLIGENCE_MODELS:
+        return message
+    lower = (message or "").lower()
+    if any(marker in lower for marker in _BILLING_MARKERS):
+        if "gemini-4-hydrogen" in lower:
+            return message
+        return (
+            f"Billing/tier error for {clean_model}: {message}. "
+            f"{clean_model} requires a paid or AI Pro credit-backed Gemini API key. "
+            f"Switch Fast/Planner model to {DEFAULT_FAST_MODEL} in Settings or enable billing."
+        )
+    return message
+
+
+def default_thinking(model: str, level: str | None = "low") -> dict | None:
+    """Thinking configuration for a Gemini control or planning loop.
 
     Gemini 2.x Flash takes `thinkingBudget: 0`; Gemini 3.x Flash (except 3.8)
     uses `thinkingLevel: minimal`; Gemini 4 models and `gemini-3.8-flash`
-    reject `minimal` and support `low` as their lowest level. Gemini 2/3 Pro
-    models keep defaults.
+    reject `minimal` and support `low` / `medium` / `high` (`low` default).
+    Gemini 2/3 Pro models keep defaults.
     """
     m = re.search(r"gemini-(\d+)(?:\.(\d+))?", model)
     major = int(m.group(1)) if m else 2
@@ -24,7 +69,7 @@ def default_thinking(model: str) -> dict | None:
     if major >= 4:
         if any(tag in model for tag in ("live", "image", "tts", "embedding", "decision")):
             return None
-        return {"thinkingLevel": "low"}
+        return {"thinkingLevel": normalize_thinking_level(level)}
     if "flash" not in model:
         return None
     if major < 3:
@@ -72,13 +117,24 @@ class GeminiProvider:
     # converts them to the frame's pixels (commands.grid_to_frame).
     coordinate_space = "norm1000"
 
-    def __init__(self, model: str, api_key: str | None, base_url: str, thinking: dict | None | str = "auto"):
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None,
+        base_url: str,
+        thinking: dict | None | str = "auto",
+        *,
+        thinking_level: str | None = None,
+    ):
         self.model = model.removeprefix("models/")
         self.name = f"gemini:{self.model}"
         self._key = api_key
         self.base_url = base_url
         # Flash models think by default; for a control loop latency matters more.
-        self.thinking = default_thinking(self.model) if thinking == "auto" else thinking
+        if thinking == "auto":
+            self.thinking = default_thinking(self.model, thinking_level or "low")
+        else:
+            self.thinking = thinking
         self.timing = StreamTiming()
 
     async def stream(
@@ -98,10 +154,27 @@ class GeminiProvider:
         retried = False
         while True:
             yielded = False
+            stream_it = sse_json(
+                url, headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
+            )
             try:
-                async for ev in sse_json(
-                    url, headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
-                ):
+                first_timeout = 2.0 if self.model.startswith("gemini-4") else 4.5
+                try:
+                    if first_timeout is not None:
+                        async with asyncio.timeout(first_timeout):
+                            first_ev = await anext(stream_it)
+                    else:
+                        first_ev = await anext(stream_it)
+                except StopAsyncIteration:
+                    first_ev = None
+
+                async def _iter_events():
+                    if first_ev is not None:
+                        yield first_ev
+                    async for item in stream_it:
+                        yield item
+
+                async for ev in _iter_events():
                     if "error" in ev:
                         err = ev["error"] if isinstance(ev["error"], dict) else {}
                         status = err.get("status", "unknown")
@@ -126,7 +199,26 @@ class GeminiProvider:
                     retried = True
                     self.timing = StreamTiming()
                     continue
+                low = str(exc).lower()
+                if "api key" in low or "api_key" in low or "unauthenticated" in low:
+                    raise ProviderError("Invalid API key — check Google AI Studio and save a valid key.") from exc
+                msg = format_gemini_billing_error(str(exc), self.model)
+                if msg != str(exc):
+                    raise ProviderError(msg) from exc
                 raise
+            except Exception as exc:
+                if type(exc).__name__ in {"ReadTimeout", "ConnectTimeout", "TimeoutException", "TimeoutError"}:
+                    raise ProviderError(
+                        f"{self.model} timed out waiting for Gemini API. Switching to Live fallback."
+                    ) from exc
+                raise
+            finally:
+                aclose = getattr(stream_it, "aclose", None)
+                if aclose is not None:
+                    try:
+                        await aclose()
+                    except Exception:
+                        pass
             if retried and yielded:
                 self.thinking = None
             self.timing.mark_done()
@@ -134,4 +226,5 @@ class GeminiProvider:
 
 
 def create(model: str, config) -> GeminiProvider:
-    return GeminiProvider(model, config.api_key("gemini"), config.base_url("gemini"))
+    level = getattr(config, "thinking_level", None) or "low"
+    return GeminiProvider(model, config.api_key("gemini"), config.base_url("gemini"), thinking_level=level)

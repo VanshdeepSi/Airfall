@@ -86,9 +86,18 @@ pub enum Line {
     Open {
         target: String,
     },
+    /// Focus an already-running window by title or process name.
+    FocusWindow {
+        query: String,
+    },
     /// say, done, note, task, inspect, point: nothing is posted.
     NoInput {
         verb: String,
+    },
+    /// Overlay drawing command (circle, arrow, box, highlight, label, card, step, clear, etc.).
+    Draw {
+        verb: String,
+        rest: String,
     },
 }
 
@@ -114,7 +123,7 @@ impl Line {
         }
     }
     pub fn posts_input(&self) -> bool {
-        !matches!(self, Line::NoInput { .. } | Line::Wait { .. })
+        !matches!(self, Line::NoInput { .. } | Line::Wait { .. } | Line::Draw { .. })
     }
 }
 
@@ -255,8 +264,44 @@ pub fn parse(line: &str) -> Result<Line, String> {
     let right = matches!(word.as_str(), "rightclick" | "right_click");
     let verb = canonical(&word);
     let rest = rest.trim();
-    if verb == "focus" || (matches!(verb, "press" | "click" | "type") && rest.starts_with('#')) {
+    if verb == "focus" {
+        if rest.starts_with('#') {
+            return element(verb, right, rest);
+        }
+        let quoted_body = rest.strip_prefix(':').unwrap_or(rest).trim();
+        if is_quoted(quoted_body) {
+            let query = unquote(quoted_body)?;
+            if query.trim().is_empty() || query.chars().count() > MAX_OPEN_CHARS || query.chars().any(char::is_control) {
+                return Err("focus needs #N or a quoted window/app name".into());
+            }
+            return Ok(Line::FocusWindow { query });
+        }
         return element(verb, right, rest);
+    }
+    if matches!(verb, "press" | "click" | "type") && rest.starts_with('#') {
+        return element(verb, right, rest);
+    }
+    if matches!(
+        verb,
+        "box"
+            | "highlight"
+            | "circle"
+            | "ellipse"
+            | "line"
+            | "arrow"
+            | "stroke"
+            | "step"
+            | "label"
+            | "card"
+            | "text"
+            | "answer"
+            | "erase"
+            | "clear"
+    ) {
+        return Ok(Line::Draw {
+            verb: verb.into(),
+            rest: rest.into(),
+        });
     }
     let quoted = rest.strip_prefix(':').unwrap_or(rest); // `type: "text"` is accepted too
     let mut toks = tokens(rest);

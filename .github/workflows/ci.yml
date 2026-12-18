@@ -247,6 +247,38 @@ jobs:
       - name: actionlint, zizmor and the workflow policy
         run: make ci-workflows
 
+  website:
+    name: website
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Verify docs launch site assets, SEO schemas, and brand hygiene
+        run: |
+          python - << 'PY'
+          import json, re
+          from pathlib import Path
+          docs = Path("docs")
+          html = (docs / "index.html").read_text(encoding="utf-8")
+          for req in ["index.html", "robots.txt", "sitemap.xml", "404.html", "favicon.svg", "og-image.png", "assets/airfall-logo.svg", "assets/social-preview.png"]:
+              assert (docs / req).is_file(), f"missing docs/{req}"
+          assert list((docs / "assets").glob("*.js")), "missing built JS bundle in docs/assets"
+          assert list((docs / "assets").glob("*.css")), "missing built CSS bundle in docs/assets"
+          for f in docs.rglob("*"):
+              if f.suffix.lower() in {".html", ".css", ".js", ".xml", ".txt", ".svg"}:
+                  txt = f.read_text(encoding="utf-8")
+                  assert "freefall" not in txt.lower(), f"forbidden Freefall string in {f}"
+                  assert "whatsapp" not in txt.lower(), f"forbidden personal reference in {f}"
+          for block in re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, flags=re.S):
+              json.loads(block)
+          print("website-ok")
+          PY
+
   leak-scan:
     name: leak-scan
     runs-on: ubuntu-latest

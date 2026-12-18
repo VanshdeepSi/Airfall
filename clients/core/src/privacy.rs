@@ -210,32 +210,69 @@ pub struct AxNode {
 }
 
 pub const MAX_ELEMENTS: usize = 150;
-const CONTROLS: [&str; 13] = [
-    "button", "field", "link", "tab", "menuitem", "cell", "row", "checkbox", "radio", "combobox", "slider", "document",
+pub const MAX_DESKTOP_ELEMENTS: usize = 400;
+const CONTROLS: [&str; 15] = [
+    "button",
+    "field",
+    "link",
+    "tab",
+    "menuitem",
+    "cell",
+    "row",
+    "listitem",
+    "treeitem",
+    "checkbox",
+    "radio",
+    "combobox",
+    "slider",
+    "document",
     "terminal",
 ];
 const CONTENT: [&str; 2] = ["text", "image"];
 
-/// Build the numbered element table of the bound target: enabled controls,
-/// then disabled ones, then text and images, each in reading order; at most
-/// 150 (`truncated` when more). Nodes of other processes, secure fields and
-/// their subtrees, and nodes whose centre is outside the frame are dropped.
-pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<AxElement>, bool) {
+/// Collect normalized elements from `roots`, filtering out secure fields and off-frame nodes.
+/// When `binding` is `Some`, only that target process's nodes are kept (Private/element-table mode);
+/// when `None`, top-level `window` summaries and desktop/taskbar controls are included.
+fn collect_elements(
+    roots: &[AxNode],
+    binding: Option<TargetBinding>,
+    frame: [u32; 2],
+) -> (Vec<AxElement>, bool) {
     let mut found: Vec<(u8, &AxNode)> = Vec::new();
-    fn walk<'a>(n: &'a AxNode, binding: TargetBinding, frame: [u32; 2], out: &mut Vec<(u8, &'a AxNode)>) {
-        if n.secure || n.owner != Some(binding) {
+    fn walk<'a>(
+        n: &'a AxNode,
+        binding: Option<TargetBinding>,
+        frame: [u32; 2],
+        out: &mut Vec<(u8, &'a AxNode)>,
+    ) {
+        if n.secure {
             return; // the whole subtree
+        }
+        if let Some(b) = binding
+            && n.owner != Some(b)
+        {
+            return;
         }
         let (cx, cy) = (n.rect[0] + n.rect[2] / 2, n.rect[1] + n.rect[3] / 2);
         let inside = cx >= 0 && cy >= 0 && cx < frame[0] as i64 && cy < frame[1] as i64;
         let group = if CONTROLS.contains(&n.role.as_str()) {
-            Some(if n.enabled { 0 } else { 1 })
+            if !n.enabled {
+                Some(if binding.is_none() { 2 } else { 1 })
+            } else if binding.is_none()
+                && matches!(n.role.as_str(), "listitem" | "cell" | "field")
+            {
+                Some(0)
+            } else {
+                Some(if binding.is_none() { 1 } else { 0 })
+            }
+        } else if binding.is_none() && n.role == "window" {
+            Some(1)
         } else if CONTENT.contains(&n.role.as_str()) {
-            Some(2)
+            Some(if binding.is_none() { 3 } else { 2 })
         } else {
             None
         };
-        if let (Some(g), true) = (group, inside) {
+        if let (Some(g), true) = (group, inside || (binding.is_none() && n.role == "window")) {
             out.push((g, n));
         }
         for c in &n.children {
@@ -246,10 +283,15 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
         walk(r, binding, frame, &mut found);
     }
     found.sort_by_key(|(g, n)| (*g, n.rect[1], n.rect[0]));
-    let truncated = found.len() > MAX_ELEMENTS;
+    let limit = if binding.is_none() {
+        MAX_DESKTOP_ELEMENTS
+    } else {
+        MAX_ELEMENTS
+    };
+    let truncated = found.len() > limit;
     let table = found
         .into_iter()
-        .take(MAX_ELEMENTS)
+        .take(limit)
         .enumerate()
         .map(|(i, (_, n))| AxElement {
             n: Some(i as u32 + 1),
@@ -267,6 +309,19 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
         })
         .collect();
     (table, truncated)
+}
+
+/// Build the numbered element table of the bound target: enabled controls,
+/// then disabled ones, then text and images, each in reading order; at most
+/// 150 (`truncated` when more). Nodes of other processes, secure fields and
+/// their subtrees, and nodes whose centre is outside the frame are dropped.
+pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<AxElement>, bool) {
+    collect_elements(roots, Some(binding), frame)
+}
+
+/// Desktop + taskbar + active window element list in FullScreen mode (never lists password fields).
+pub fn desktop_elements(roots: &[AxNode], frame: [u32; 2]) -> (Vec<AxElement>, bool) {
+    collect_elements(roots, None, frame)
 }
 
 /// `client.state.frontmost_app`: the target's name when it is frontmost, else
@@ -443,5 +498,18 @@ mod tests {
             frontmost_for_wire(Some(OTHER), &CaptureScope::FullScreen { display: 1 }),
             None
         );
+    }
+
+    #[test]
+    fn desktop_elements_allows_400_and_prioritizes_listitem_over_treeitem() {
+        let mut nodes: Vec<AxNode> = (0..220)
+            .map(|i| node("treeitem", &format!("nav-{i}"), APP, [10, i % 600, 100, 18]))
+            .collect();
+        nodes.push(node("listitem", "first.pdf", APP, [280, 120, 400, 22]));
+        let (table, truncated) = desktop_elements(&nodes, [1200, 800]);
+        assert!(!truncated);
+        assert_eq!(table.len(), 221);
+        assert_eq!(table[0].title.as_deref(), Some("first.pdf"));
+        assert_eq!(table[0].role, "listitem");
     }
 }

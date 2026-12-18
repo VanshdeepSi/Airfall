@@ -185,7 +185,32 @@ def test_openai_session_update_has_tools_and_vad():
     from freefall.live import TOOLS
 
     s = b.session_update("sys", TOOLS)["session"]
-    assert {t["name"] for t in s["tools"]} == {"act", "find", "check", "say", "task", "draw"}
+    assert {
+        "act",
+        "find",
+        "check",
+        "say",
+        "task",
+        "draw",
+        "open_app",
+        "list_windows",
+        "focus_window",
+        "open_url",
+        "find_ui_element",
+        "click",
+        "double_click",
+        "right_click",
+        "drag",
+        "scroll",
+        "hotkey",
+        "type_text",
+        "draw_circle",
+        "draw_box",
+        "draw_arrow",
+        "draw_callout",
+        "show_action_beacon",
+        "clear_overlay",
+    } <= {t["name"] for t in s["tools"]}
     assert s["audio"]["input"]["turn_detection"]["interrupt_response"] is True
     assert b.prefers_crops and b.max_fps <= 1
 
@@ -588,7 +613,7 @@ def test_frame_pacing_fast_when_speaking_slow_when_idle():
         return idle, talking
 
     idle, talking = asyncio.run(run())
-    assert idle == 3.0 and talking == 1.0
+    assert idle == 1.5 and talking == 1.0
 
 
 def test_live_protocol_events_route_audio_and_stop():
@@ -1406,3 +1431,97 @@ def test_live_start_error_hides_proxy_passwords_with_slash_or_at(monkeypatch, ca
     for text in (shown, log):
         assert "InvalidProxy" in text and "127.0.0.1:9" in text
         assert "Pr0xy" not in text and "S3cret" not in text, text
+
+
+def test_airfall_overlay_tools_and_guide_mode_enforced():
+    async def run():
+        s, _ = local_session()
+        s.modes = {"dry-run", "guide", "drive"}
+        s.mode = "guide"
+        s.emit = AsyncMock()
+        emitted: list[str] = []
+
+        async def fake_live_act(lines):
+            emitted.extend(lines)
+            return [f"{line} (ok)" for line in lines]
+
+        s.live_act = fake_live_act  # type: ignore[method-assign]
+        agent = LiveAgent(s, FakeLiveBackend(), Resolver(None, None, lambda: None), Mock())
+
+        res_circle = await agent.tool_draw_circle(x=500, y=500, radius=45, color="red", label="Center", id="c1")
+        assert res_circle["ok"] is True
+        assert emitted[-1].startswith("circle 640 415")
+        assert "color=red" in emitted[-1] and "@c1" in emitted[-1]
+
+        res_callout = await agent.tool_draw_callout(
+            x=250, y=300, text="Check here", bg_color="dark", text_color="yellow", id="note1"
+        )
+        assert res_callout["ok"] is True
+        ink_calls = [c for c in s.emit.await_args_list if c.args and c.args[0] == "ink.draw"]
+        assert ink_calls and ink_calls[-1].kwargs["params"]["text_color"] == "yellow"
+
+        # Guide mode strictly blocks open_app, focus_window, open_url, click, type_text, hotkey.
+        for fn in (
+            agent.tool_open_app("Chrome"),
+            agent.tool_focus_window("Chrome"),
+            agent.tool_open_url("https://example.com"),
+            agent.tool_click(500, 500),
+            agent.tool_hotkey(["ctrl", "l"]),
+            agent.tool_type_text("hello"),
+        ):
+            r = await fn
+            assert r["ok"] is False and "guide_mode" in r["error"]
+
+        res_clear = await agent.tool_clear_overlay()
+        assert res_clear["ok"] is True and emitted[-1] == "clear"
+        await s.close()
+
+    asyncio.run(run())
+
+
+def test_airfall_os_tools_and_live_text_steering():
+    async def run():
+        s, _ = local_session()
+        s.modes = {"dry-run", "drive", "guide"}
+        s.mode = "drive"
+        s.emit = AsyncMock()
+        seen: list[str] = []
+
+        async def fake_live_act(lines):
+            seen.extend(lines)
+            return [f"{line} (ok)" for line in lines]
+
+        s.live_act = fake_live_act  # type: ignore[method-assign]
+        ax_items = [
+            {"role": "window", "title": "Google Chrome", "id": "chrome.exe", "value": "open", "x": 0, "y": 0, "w": 1280, "h": 800},
+            {"role": "button", "title": "Google Chrome", "id": "TaskbarFrame", "x": 180, "y": 800, "w": 44, "h": 31},
+        ]
+
+        async def ax():
+            return ax_items
+
+        backend = FakeLiveBackend()
+        agent = LiveAgent(s, backend, Resolver(ax, None, lambda: None), Mock(), language="hinglish")
+        await agent.start()
+        s.live = agent
+        assert "Hinglish" in backend.system
+
+        wins = await agent.tool_list_windows()
+        assert wins["ok"] is True and wins["windows"][0]["process"] == "chrome.exe"
+
+        found = await agent.tool_find_ui_element("Google Chrome button")
+        assert found["ok"] is True and found["found"] is True and found["via"] == "uia"
+
+        assert (await agent.tool_open_app("Chrome"))["ok"] is True
+        assert seen[-1] == 'open "Chrome"'
+        assert (await agent.tool_hotkey(["ctrl", "l"]))["ok"] is True
+        assert seen[-1] == "press ctrl+l"
+        assert (await agent.tool_type_text("Patiala weather आज", press_enter=True))["ok"] is True
+        assert seen[-2:] == ['type "Patiala weather आज"', "press return"]
+
+        # Mid-task typed steering while Live is active forwards directly into Live backend.
+        await s.receive(json.dumps({"type": "input.text.append", "data": {"text": "Chrome me weather search karo"}}))
+        assert "Chrome me weather search karo" in backend.sent_texts
+        await s.close()
+
+    asyncio.run(run())

@@ -34,7 +34,8 @@ def _clear_keys(monkeypatch):
 def _doctor(monkeypatch, capsys, tmp_path, provider: str, handler) -> str:
     """Run `freefall doctor` end to end with the OS checks stubbed and the local servers mocked."""
     _clear_keys(monkeypatch)
-    # Voice is set up (its default needs this key), so only the planner is checked.
+    # Voice is set up (its default needs Gemini or OpenAI key), so only the planner is checked.
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     monkeypatch.chdir(tmp_path)
     toml = tmp_path / "freefall.toml"

@@ -80,6 +80,10 @@ LANGUAGE_PROMPT = """
 Language: the user speaks {name}. Read the task and what they say in {name}. Command words stay in English exactly as listed above; text you type follows the task as the user said it, and say, done and label text is in {name}.
 """
 
+AUTO_LANGUAGE_PROMPT = """
+Language: auto-detect the user's language per turn (English, Hindi, Hinglish / Romanized Hindi, etc.) and write say, done, answer, and label text in the exact matching language and style. Command verbs stay in English.
+"""
+
 
 # Small models asked to draw a picture often answer "I can't draw". They can:
 # mouse drags draw in any canvas, paint app, whiteboard or diagram. A
@@ -236,6 +240,8 @@ Your own drawings (orange outlines, arrows, numbered badges, labels and cards wi
 def _language_hint(language: str) -> str:
     if not language:
         return ""
+    if language.strip().lower() in {"auto", "detect"}:
+        return AUTO_LANGUAGE_PROMPT
     from ..audio.stt import language_name
 
     return LANGUAGE_PROMPT.format(name=language_name(language))
@@ -246,6 +252,14 @@ def _guide_prompt(platform: str, draw: bool = True) -> str:
     if platform == "macos":
         return prompt
     return prompt.replace("things on their Mac", f"things on their {PLATFORM_NAMES[platform]} computer")
+
+
+_WIN_START_LINE = "- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."
+_WIN_OPEN_LINES = (
+    '- Use open "Chrome" (or any app name, known folder like "Downloads", or URL) and focus "Window" to switch '
+    "to or launch apps directly without clicking the Start Menu; press ctrl+l for the browser address bar, "
+    "ctrl+t for a new tab and alt+tab to switch apps."
+)
 
 
 def system_prompt(
@@ -262,8 +276,8 @@ def system_prompt(
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
-    app_client: the Freefall app executes the lines (it has `open "Name"`):
-    on macOS the prompt lists it and stops suggesting Spotlight.
+    app_client: the Airfall desktop app executes the lines (it has `open "Name"`):
+    on macOS and Windows the prompt lists `open`/`focus` and avoids Start Menu/Spotlight stalls.
 
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
@@ -271,7 +285,7 @@ def system_prompt(
     guide: the teaching prompt (Guide mode): say, point and ink only.
     platform: the client's OS (session.create): ctrl shortcuts on windows and
     linux. None: the brain's own OS.
-    language: the user's spoken language (ISO 639-1, "" = not set): adds a
+    language: the user's spoken language (ISO 639-1, "" = auto-detect): adds a
     hint so requests in that language are read as such.
     draw: the client draws shapes, cards and ink (capability `draw`); off:
     the v1 Guide prompt and no drawing section.
@@ -284,6 +298,12 @@ def system_prompt(
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
         )
+    elif app_client and not guide and platform == "windows":
+        win_open_block = (
+            'open "App or URL"         (focus existing window or launch app/folder/URL)\n'
+            'focus "Window"            (bring a running window to the front)\n'
+        )
+        prompt = prompt.replace(_WIN_START_LINE, _WIN_OPEN_LINES).replace("wait MS ", win_open_block + "wait MS ", 1)
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":

@@ -19,9 +19,9 @@ from ..act.keys import normalize_key
 from ..commands import MAX_TYPE_CHARS, MAX_WAIT_MS
 from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
-from .gemini import _drop_thinking_for_retry, default_thinking
+from .gemini import _drop_thinking_for_retry, default_thinking, format_gemini_billing_error
 
-DEFAULT_MODEL = "gemini-4-neon"
+DEFAULT_MODEL = "gemini-4-hydrogen"
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_ENVIRONMENT = "ENVIRONMENT_DESKTOP"
 GRID_SIZE = 1000
@@ -540,6 +540,9 @@ class GeminiComputerUseProvider:
                     retried = True
                     self.timing = StreamTiming()
                     continue
+                msg = format_gemini_billing_error(str(exc), self.model)
+                if msg != str(exc):
+                    raise ProviderError(msg) from exc
                 raise
 
             pending = flush_text_buffer()
@@ -554,8 +557,10 @@ class GeminiComputerUseProvider:
 
 
 def create(model: str, config: Any) -> GeminiComputerUseProvider:
+    level = getattr(config, "thinking_level", None) or "auto"
     return GeminiComputerUseProvider(
         model=model or DEFAULT_MODEL,
         api_key=config.api_key("gemini"),
         base_url=config.base_url("gemini") or DEFAULT_BASE_URL,
+        thinking_level=level,
     )

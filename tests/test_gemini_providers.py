@@ -873,3 +873,62 @@ def test_live_setup_timeout_closes_socket_and_raises_provider_error():
         assert session._ws is None
 
     asyncio.run(_run())
+
+
+def test_gemini4_thinking_levels_and_billing_errors():
+    from freefall.providers.gemini import GeminiProvider, default_thinking
+
+    assert default_thinking("gemini-4-hydrogen", "high") == {"thinkingLevel": "high"}
+    assert default_thinking("gemini-4-neon", "MEDIUM") == {"thinkingLevel": "medium"}
+    assert default_thinking("gemini-4-carbon", "invalid") == {"thinkingLevel": "low"}
+
+    def billing_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={"error": {"status": "PERMISSION_DENIED", "message": "Model requires paid billing tier."}},
+        )
+
+    async def _run():
+        p = GeminiProvider(model="gemini-4-neon", api_key="k", base_url="https://generativelanguage.googleapis.com/v1beta")
+        with pytest.raises(ProviderError) as exc_info:
+            async for _ in p.stream([Message("user", "hi")], images=[FRAME_1280]):
+                pass
+        return str(exc_info.value)
+
+    with mock_http(billing_handler):
+        msg = asyncio.run(_run())
+    assert "gemini-4-neon" in msg
+    assert "gemini-4-hydrogen" in msg
+    assert "paid or AI Pro" in msg
+
+
+def test_live_send_tool_response_scheduling():
+    from freefall.providers.gemini_live import GeminiLiveSession
+
+    sent: list[dict] = []
+    ws = AsyncMock()
+    ws.send.side_effect = lambda raw: sent.append(json.loads(raw))
+    ws.recv.side_effect = [json.dumps({"setupComplete": {}})]
+
+    async def _run():
+        s = GeminiLiveSession(model="gemini-4-live", api_key="k")
+        with patch("freefall.providers.gemini_live.connect") as mock_connect:
+            mock_connect.return_value.__aenter__.return_value = ws
+            async with s:
+                await s.send_tool_response(
+                    [{"id": "c1", "name": "draw_circle", "response": {"ok": True}}],
+                    scheduling="INTERRUPT",
+                )
+                await s.send_tool_response(
+                    [{"id": "c2", "name": "open_app", "response": {"ok": True}}],
+                    scheduling="WHEN_IDLE",
+                )
+                await s.send_tool_response(
+                    [{"id": "c3", "name": "list_windows", "response": {"ok": True}}],
+                    scheduling="SILENT",
+                )
+
+    asyncio.run(_run())
+    assert sent[1]["toolResponse"]["functionResponses"][0]["scheduling"] == "INTERRUPT"
+    assert sent[2]["toolResponse"]["functionResponses"][0]["scheduling"] == "WHEN_IDLE"
+    assert sent[3]["toolResponse"]["functionResponses"][0]["scheduling"] == "SILENT"

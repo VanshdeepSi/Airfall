@@ -19,8 +19,8 @@ from .config import Config, ConfigError, load_config, split_spec
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
     "anthropic": "anthropic:claude-haiku-5-5",
-    "gemini": "gemini:gemini-3.1-flash-lite",
-    "openrouter": "openrouter:google/gemini-3.1-flash-lite",
+    "gemini": "gemini:gemini-4-hydrogen",
+    "openrouter": "openrouter:google/gemini-4-hydrogen",
     "deepseek": "deepseek:deepseek-flash",
 }
 
@@ -37,7 +37,13 @@ def _apply_key_envs(cfg: Config, pairs: list[str] | None) -> None:
 def _config_from_args(args) -> Config:
     overrides = {
         "provider": getattr(args, "provider", None),
+        "fast_provider": getattr(args, "fast_provider", None),
         "decider": getattr(args, "decider", None),
+        "live_provider": getattr(args, "live_provider", None),
+        "live_silence_ms": getattr(args, "live_silence_ms", None),
+        "live_media_resolution": getattr(args, "live_media_resolution", None),
+        "autopilot": True if getattr(args, "autopilot", False) else None,
+        "thinking_level": getattr(args, "thinking_level", None),
         "max_turns": getattr(args, "max_turns", None),
         "fps": getattr(args, "fps", None),
         "display": getattr(args, "display", None),
@@ -1273,7 +1279,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
-    r.add_argument("--provider", help="vendor:model, e.g. openrouter:google/gemini-3.1-flash-lite")
+    r.add_argument("--provider", help="vendor:model, e.g. gemini:gemini-4-hydrogen or gemini:gemini-4-neon")
+    r.add_argument("--fast-provider", help="fast vision/action model, e.g. gemini:gemini-4-hydrogen")
+    r.add_argument("--thinking-level", choices=["low", "medium", "high"], help="Gemini 4 thinking level")
     r.add_argument("--decider", help="local | openai:gpt-6-luna | structured:<provider> | jev | nemotron")
     r.add_argument("--text", help="task text")
     r.add_argument("--voice", action="store_true", help="listen on the microphone")
@@ -1335,7 +1343,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lb.add_argument("--live-provider", default="gemini-live:gemini-4-live")
     lb.add_argument(
-        "--planner", default="gemini-computer-use:gemini-3.5-flash-lite", help="provider for the planner loop"
+        "--planner", default="gemini:gemini-4-hydrogen", help="provider for the planner loop"
     )
     lb.add_argument("--decider", help="decider for the safety gate and check (default from config)")
     lb.add_argument("--stt", help="speech-to-text for the planner path")
@@ -1350,9 +1358,13 @@ def build_parser() -> argparse.ArgumentParser:
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
-    for key in ("provider", "decider", "stt", "config"):
+    for key in ("provider", "fast-provider", "decider", "live-provider", "stt", "config", "thinking-level"):
         serve.add_argument("--" + key)
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
+    serve.add_argument("--live-silence-ms", type=int, help="end-of-speech silence window in ms")
+    serve.add_argument("--live-media-resolution", help="Gemini Live mediaResolution (e.g. MEDIA_RESOLUTION_MEDIUM)")
+    serve.add_argument("--live-voice", help="Gemini Live prebuilt voice name (e.g. Kore, Charon, Puck, Fenrir, Aoede, Leda, Orus, Zephyr)")
+    serve.add_argument("--autopilot", action="store_true", help="skip cloud confirmation checks while keeping local hard denies")
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -12,6 +13,7 @@ from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
 from io import BytesIO
+from types import SimpleNamespace
 
 from PIL import Image
 
@@ -24,7 +26,7 @@ from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
-from ..config import split_spec
+from ..config import check_base_url, split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
@@ -265,6 +267,10 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        from ..memory import AttemptLog, MemoryStore
+
+        self.memory = MemoryStore()
+        self.attempt_log = AttemptLog()
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
@@ -272,6 +278,8 @@ class Session:
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
+        self._live_start_task: asyncio.Task | None = None
+        self._rest_cooldown: dict[str, float] = {}
         # Set from session.create: the app the client aims input at, if any.
         self.target_app = None
         # What the client's frames show: "screen" (the whole display, the
@@ -690,6 +698,26 @@ class Session:
                     required and (replay or not routines.match(self.routines, d["text"], exact=True))
                 ):
                     raise ValueError("unknown routine")
+                if self.live is not None and not replay and not required:
+                    text = str(d["text"]).strip()
+                    if is_stop(text):
+                        await self.stop()
+                        return
+                    if self.turn_busy():
+                        await self.stop(notify=False)
+                    self.live.agent_text = ""
+                    await self.emit("live.transcript", role="user", text=text[-400:], final=True)
+                    try:
+                        if f := self.ring.newest():
+                            await self.live.backend.send_frame(f)
+                        await self.live.backend.send_text(text)
+                    except Exception as exc:
+                        log(f"live text forward error ({type(exc).__name__}): {exc}")
+                        await self.emit("error", code="live", message=f"Live session busy: {error_text(exc)}"[:240])
+                    return
+                # Mid-task steering for planner mode: replace running task cleanly when user types a new instruction.
+                if not replay and not required and self.turn_busy():
+                    await self.stop(notify=False)
                 # Typed by the user, unless it is a History replay: a replayed
                 # title may be model text, so it never becomes a user task.
                 await self.start(d["text"], user=not replay)
@@ -739,9 +767,38 @@ class Session:
             case "live.start":
                 # The client already has a live.state with the reason; keep the
                 # session open so it can retry. Direct callers (bench) still get it.
-                with suppress(LiveStartError):
-                    await self.live_start(d.get("provider"), speak=d.get("speak") is True)
+                if self._live_start_task is not None and not self._live_start_task.done():
+                    self._live_start_task.cancel()
+                    with suppress(asyncio.CancelledError, LiveStartError, Exception):
+                        await self._live_start_task
+                task = asyncio.create_task(
+                    self.live_start(d.get("provider"), speak=d.get("speak") is True)
+                )
+
+                def _on_live_start_done(done: asyncio.Task) -> None:
+                    if done.cancelled():
+                        return
+                    try:
+                        exc = done.exception()
+                    except Exception:
+                        exc = None
+                    if exc is not None and not isinstance(exc, LiveStartError):
+                        print(f"[live.start] unhandled error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+                task.add_done_callback(_on_live_start_done)
+                self._live_start_task = task
+                try:
+                    with suppress(LiveStartError):
+                        await task
+                except asyncio.CancelledError:
+                    with suppress(Exception):
+                        await self.emit("live.state", on=False, provider=str(d.get("provider") or self.cfg.live_provider))
+                finally:
+                    if self._live_start_task is task and task.done():
+                        self._live_start_task = None
             case "live.stop":
+                if self._live_start_task is not None and not self._live_start_task.done():
+                    self._live_start_task.cancel()
                 await self.live_stop()
             case "ax.result":
                 self.resolve(d["query_id"], d)
@@ -875,7 +932,7 @@ class Session:
                 frames_per_turn=cfg.frames_per_turn,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
-                language=cfg.stt_language,
+                language=getattr(cfg, "stt_language", "") or getattr(cfg, "language", ""),
                 guide=guide,
                 platform=self.platform,
                 app_client=not self.local,
@@ -1034,17 +1091,115 @@ class Session:
             await self.label("Listening")
             await self.publish_tasks()
 
+    async def _quick_live_fallback(self, prompt: str) -> str | None:
+        """Fast 1-shot Gemini 4 Live turn when REST generateContent times out or hits 429/503."""
+        key = self.cfg.api_key("gemini")
+        if not key:
+            return None
+        from ..providers.gemini_live import DEFAULT_BASE_URL, GeminiLiveSession, LiveSessionConfig
+
+        live_spec = getattr(self.cfg, "live_provider", None) or "gemini-live:gemini-4-live"
+        model = live_spec.split(":", 1)[-1].removeprefix("models/") or "gemini-4-live"
+        cfg = LiveSessionConfig(
+            response_modalities=("AUDIO",),
+            output_audio_transcription=True,
+            input_audio_transcription=False,
+            voice_name=getattr(self.cfg, "live_voice", None) or "Kore",
+            enable_context_compression=False,
+            enable_session_resumption=False,
+            max_reconnects=0,
+            recv_timeout_s=8.0,
+        )
+        sess = GeminiLiveSession(
+            model=model,
+            api_key=key,
+            base_url=self.cfg.base_url("gemini") or DEFAULT_BASE_URL,
+            config=cfg,
+            system_instruction=(
+                "You are Airfall, a concise Windows AI assistant. Reply directly and helpfully in 1-2 short sentences."
+            ),
+        )
+        out: list[str] = []
+        try:
+            async with asyncio.timeout(8.5):
+                async with sess:
+                    if (f := self.ring.newest()) is not None:
+                        with suppress(Exception):
+                            await sess.send_frame(f)
+                    await sess.send_text(prompt)
+                    while True:
+                        msg = await sess.recv_message()
+                        sc = msg.get("serverContent") or {}
+                        ot = sc.get("outputTranscription") or {}
+                        if isinstance(ot, dict) and ot.get("text"):
+                            out.append(str(ot["text"]))
+                        for part in (sc.get("modelTurn") or {}).get("parts") or ():
+                            if isinstance(part, dict) and part.get("text") and not part.get("thought"):
+                                out.append(str(part["text"]))
+                        if sc.get("turnComplete") and sc.get("interactionStatus") != "IN_PROGRESS":
+                            break
+        except Exception as exc:
+            log(f"live text fallback failed ({type(exc).__name__}): {exc}")
+            return None
+        reply = "".join(out).strip()
+        return reply or None
+
+    @staticmethod
+    def _is_transient_gemini_rest_failure(msg: str) -> bool:
+        low = (msg or "").lower()
+        if "api key" in low or "missing" in low:
+            return False
+        markers = (
+            "timed out",
+            "timeout",
+            "503",
+            "unavailable",
+            "high demand",
+            "429",
+            "resource_exhausted",
+            "switching to live fallback",
+        )
+        return any(m in low for m in markers)
+
     async def plan(self, b, t, routine=None):
         candidate = None
         try:
+            await self.label("Thinking...")
             await self.publish_tasks()
-            await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh()
                 self.planning = b
                 try:
                     if routine is None:
-                        result = await b.run(t.title)
+                        prov_spec = getattr(b.cfg, "provider", "") or self.cfg.provider
+                        is_gemini_user_chat = (
+                            split_spec(prov_spec)[0] == "gemini"
+                            and not scripted(prov_spec)
+                        )
+                        cooldown_until = self._rest_cooldown.get(prov_spec, 0.0)
+                        if is_gemini_user_chat and time.monotonic() < cooldown_until:
+                            live_reply = await self._quick_live_fallback(t.title)
+                            if live_reply:
+                                await self.emit("say", text=live_reply)
+                                b.said.append(live_reply)
+                                result = SimpleNamespace(status="done", summary=live_reply)
+                            else:
+                                result = await b.run(t.title)
+                        else:
+                            result = await b.run(t.title)
+                            if (
+                                is_gemini_user_chat
+                                and result.status == "error"
+                                and not b.confirmed
+                                and not b.said
+                                and self._is_transient_gemini_rest_failure(failure_message(result))
+                            ):
+                                self._rest_cooldown[prov_spec] = time.monotonic() + 90.0
+                                live_reply = await self._quick_live_fallback(t.title)
+                                if live_reply:
+                                    await self.emit("say", text=live_reply)
+                                    b.said.append(live_reply)
+                                    result = SimpleNamespace(status="done", summary=live_reply)
                     else:
                         result = await routines.replay(b, routine)
                         if result is None:
@@ -1258,7 +1413,15 @@ class Session:
             raise ValueError("live mode is off while voice stays on this Mac")
         backend = None
         try:
-            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
+            silence_ms = 300 if split_spec(spec)[0] == "fake" else cfg.live_silence_ms
+            backend = make_backend(spec, cfg, silence_ms=silence_ms)
+            live_vendor = split_spec(spec)[0]
+            if live_vendor == "bridge":
+                await self.label("Starting Local Voice Bridge...")
+            elif live_vendor in {"openai", "openai-realtime", "realtime"}:
+                await self.label("Connecting to OpenAI Realtime...")
+            else:
+                await self.label("Connecting to Gemini Live...")
             grounder = None
             if cfg.grounder:
                 try:
@@ -1269,12 +1432,21 @@ class Session:
             decider = get_decider(cfg.decider, cfg)
             elements = self.elements if self.target_app and not self.local else None
             resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
-            agent = LiveAgent(self, backend, resolver, decider, speak=speak)
-            await agent.start()
+            lang = getattr(cfg, "stt_language", "") or getattr(cfg, "language", "")
+            idle_gap_s = 0.9 if not self.local else 1.5
+            agent = LiveAgent(self, backend, resolver, decider, speak=speak, language=lang, idle_gap_s=idle_gap_s)
+            if hasattr(backend, "shell") and getattr(backend, "shell", None) is None:
+                backend.shell = agent.shell
+            async with asyncio.timeout(10.0):
+                await agent.start()
         except Exception as exc:
-            # Say why (no key, a dead proxy) instead of a bare "cannot start".
+            # Say why (no key, a dead proxy, timeout) instead of a bare "cannot start".
             # redact() scrubs URL credentials and the proxy passwords in use.
             reason = " ".join(redact(f"{type(exc).__name__}: {exc}").split())[:300]
+            if isinstance(exc, TimeoutError):
+                reason = "Live setup timed out (10s) — check internet, local server, or API key."
+                if split_spec(spec)[0] in {"gemini", "gemini-live"}:
+                    reason = "Gemini Live setup timed out (10s) — check internet or API key."
             print(f"Live startup failed: {reason}", file=sys.stderr, flush=True)
             if backend is not None:
                 with suppress(Exception):  # keep the original startup error
@@ -1291,6 +1463,8 @@ class Session:
             await self.label("Listening")
 
     async def live_stop(self, notify=True, *, disconnected=False):
+        if self._live_start_task is not None and not self._live_start_task.done():
+            self._live_start_task.cancel()
         agent, self.live = self.live, None
         if agent is None:
             return
@@ -1570,5 +1744,290 @@ class Session:
                     if thinking and self.status == "Thinking":
                         await self.label(before)
                 return [asdict(a) for a in answers]
+            case "voice_set":
+                live_vendor = split_spec(getattr(self.cfg, "live_provider", "") or "")[0]
+                raw_voice = str(args.get("voice") or "").strip()
+                if live_vendor in {"openai", "openai-realtime", "realtime"}:
+                    from ..live.openai import OPENAI_REALTIME_VOICES, resolve_openai_voice
+
+                    low = resolve_openai_voice(raw_voice or "Marin")
+                    voice = next((v for v in OPENAI_REALTIME_VOICES if v.lower() == low), "Marin")
+                elif live_vendor == "bridge":
+                    voice = raw_voice or "Windows Default"
+                else:
+                    from ..providers.gemini_live import resolve_voice_name
+
+                    voice = resolve_voice_name(raw_voice or "Kore")
+                self.cfg.live_voice = voice
+                self.memory.set_pref("live_voice", voice)
+                reconnected = False
+                if self.live is not None and live_vendor != "bridge":
+                    speak = self.live.speak
+                    prov = getattr(self.cfg, "live_provider", None)
+                    await self.live_stop(notify=False)
+                    await self.live_start(provider=prov, speak=speak)
+                    reconnected = True
+                return {"ok": True, "voice": voice, "reconnected": reconnected}
+            case "voice_preview":
+                import base64
+                live_vendor = split_spec(getattr(self.cfg, "live_provider", "") or "")[0]
+                raw_voice = str(args.get("voice") or "").strip()
+                if live_vendor == "bridge":
+                    return {"ok": True, "voice": raw_voice or "Windows Default", "local_tts": True, "text": "Airfall is ready when you are."}
+                if live_vendor in {"openai", "openai-realtime", "realtime"}:
+                    from ..live.openai import OPENAI_REALTIME_VOICES, OpenAIRealtimeBackend, resolve_openai_voice
+
+                    low = resolve_openai_voice(raw_voice or "Marin")
+                    voice = next((v for v in OPENAI_REALTIME_VOICES if v.lower() == low), "Marin")
+                    key = self.cfg.api_key("openai")
+                    if not key:
+                        return {"ok": False, "error": "Add an OpenAI API key to preview OpenAI voices."}
+                    model = (getattr(self.cfg, "live_provider", "") or "openai-realtime:gpt-realtime-2.1").split(":", 1)[-1]
+                    be = OpenAIRealtimeBackend(model=model, api_key=key, speak=True, transcribe=None, voice=voice)
+                    chunks_sent = 0
+                    try:
+                        async with asyncio.timeout(10):
+                            await be.connect("Speak one crisp friendly 5-word sentence: 'Airfall is ready when you are.'", ())
+                            await be.send_text("Speak the greeting sentence now.")
+                            async for ev in be.events():
+                                if ev.kind == "audio_out" and ev.audio:
+                                    await self.emit_media(3, ev.audio)
+                                    chunks_sent += 1
+                                elif ev.kind in {"turn_complete", "error", "closed"}:
+                                    break
+                    except Exception as exc:
+                        return {"ok": False, "voice": voice, "error": f"{type(exc).__name__}: {exc}"[:160]}
+                    finally:
+                        with suppress(Exception):
+                            await be.close()
+                    return {"ok": chunks_sent > 0, "voice": voice, "chunks": chunks_sent}
+
+                from ..providers.gemini_live import (
+                    DEFAULT_BASE_URL,
+                    GeminiLiveSession,
+                    LiveSessionConfig,
+                    resolve_voice_name,
+                )
+
+                voice = resolve_voice_name(raw_voice or "Kore")
+                key = self.cfg.api_key("gemini")
+                if not key:
+                    return {"ok": False, "error": "Add a Gemini API key to preview voices."}
+                model = (getattr(self.cfg, "live_provider", "") or "gemini-live:gemini-4-live").split(":", 1)[-1]
+                model = model.removeprefix("models/")
+                cfg = LiveSessionConfig(
+                    response_modalities=("AUDIO",),
+                    output_audio_transcription=False,
+                    input_audio_transcription=False,
+                    voice_name=voice,
+                    enable_context_compression=False,
+                    enable_session_resumption=False,
+                    max_reconnects=0,
+                    recv_timeout_s=10.0,
+                )
+                preview_sess = GeminiLiveSession(
+                    model=model,
+                    api_key=key,
+                    base_url=self.cfg.base_url("gemini") or DEFAULT_BASE_URL,
+                    config=cfg,
+                    system_instruction="Speak one crisp friendly 5-word sentence in natural voice: 'Airfall is ready when you are.'",
+                )
+                chunks_sent = 0
+                try:
+                    async with asyncio.timeout(10):
+                        await preview_sess.connect()
+                        await preview_sess.send_text("Speak the greeting sentence now.")
+                        while True:
+                            msg = await preview_sess.recv_message()
+                            if "error" in msg:
+                                err = msg["error"]
+                                return {"ok": False, "voice": voice, "error": str(err.get("message") or err.get("status") or "error")[:160]}
+                            sc = msg.get("serverContent") or {}
+                            turn = sc.get("modelTurn") or {}
+                            for part in turn.get("parts") or ():
+                                inline = part.get("inlineData") if isinstance(part, dict) else None
+                                if isinstance(inline, dict) and inline.get("data"):
+                                    pcm = base64.b64decode(inline["data"])
+                                    await self.emit_media(3, pcm)
+                                    chunks_sent += 1
+                            if sc.get("turnComplete"):
+                                break
+                except Exception as exc:
+                    return {"ok": False, "voice": voice, "error": f"{type(exc).__name__}: {exc}"[:160]}
+                finally:
+                    with suppress(Exception):
+                        await preview_sess.close()
+                return {"ok": chunks_sent > 0, "voice": voice, "chunks": chunks_sent}
+            case "memory_list":
+                return self.memory.list_all()
+            case "memory_pin":
+                ok = self.memory.pin_item(str(args.get("kind") or "rule"), int(args["id"]), bool(args.get("pinned", True)))
+                return {"ok": ok}
+            case "memory_update":
+                ok = self.memory.update_item(str(args.get("kind") or "rule"), int(args["id"]), str(args.get("text") or ""))
+                return {"ok": ok}
+            case "memory_delete":
+                ok = self.memory.delete_item(str(args.get("kind") or "rule"), int(args["id"]))
+                return {"ok": ok}
+            case "memory_clear":
+                self.memory.clear_all()
+                return {"ok": True}
+            case "mode_set":
+                req_mode = str(args.get("mode") or self.mode).strip().lower()
+                if req_mode not in {"drive", "guide", "background", "dry-run"}:
+                    raise ValueError("invalid mode")
+                self.modes.add(req_mode)
+                self.mode = req_mode
+                self.ui_mode = str(args.get("ui_mode") or req_mode)
+                if "drive_consent" in args:
+                    self.cfg.drive_consent = bool(args["drive_consent"])
+                if req_mode in {"guide", "dry-run"} and self.live is not None and self.live.autonomous.running:
+                    cur_t = self.live.autonomous.current_task
+                    if cur_t is not None and not cur_t.done():
+                        cur_t.cancel()
+                if not self.turn_busy():
+                    await self.label("Listening")
+                return {"ok": True, "mode": self.mode, "ui_mode": self.ui_mode}
+            case "abort_all":
+                if self._live_start_task is not None and not self._live_start_task.done():
+                    self._live_start_task.cancel()
+                    with suppress(asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                        async with asyncio.timeout(0.08):
+                            await self._live_start_task
+                if self.live is not None:
+                    self.live._cancel_event.set()
+                    if hasattr(self.live.backend, "abort"):
+                        self.live.backend.abort()
+                    with suppress(Exception):
+                        await self.live.stop_all_watches(clear_overlay=True)
+                    with suppress(Exception):
+                        await self.live.trackers.stop_all()
+                    if self.live.autonomous.current_task is not None and not self.live.autonomous.current_task.done():
+                        self.live.autonomous.current_task.cancel()
+                    await self.live_stop(notify=True)
+                await self.stop(notify=True)
+                await self.label("Idle")
+                return {"ok": True}
+            case "pref_set":
+                self.memory.set_pref(str(args.get("key") or ""), str(args.get("value") or ""))
+                return {"ok": True}
+            case "set_api_key":
+                from ..providers.registry import detect_provider_from_key
+
+                account = str(args.get("account") or "").strip()
+                val = str(args.get("api_key") or args.get("value") or "").strip()
+                vendor = str(args.get("vendor") or args.get("provider") or "").strip().lower()
+                base_url = str(args.get("base_url") or "").strip().rstrip("/")
+                if (not account or account.upper() == "AUTO") and val:
+                    detected = detect_provider_from_key(val)
+                    if detected is not None:
+                        vendor, account = detected
+                if not account:
+                    account = "GEMINI_API_KEY"
+                if val:
+                    os.environ[account] = val
+                elif args.get("clear", False) or account in os.environ:
+                    if val == "" and "api_key" in args:
+                        os.environ.pop(account, None)
+                if base_url and vendor == "ollama":
+                    check_base_url("ollama", base_url)
+                    self.cfg.base_urls["ollama"] = base_url
+                    os.environ["FREEFALL_OLLAMA_BASE_URL"] = base_url
+                    os.environ["OLLAMA_BASE_URL"] = base_url
+                self._rest_cooldown.clear()
+                if self.live is not None:
+                    speak = self.live.speak
+                    prov = getattr(self.cfg, "live_provider", None)
+                    await self.live_stop(notify=False)
+                    if val or vendor == "ollama":
+                        with suppress(Exception):
+                            await self.live_start(provider=prov, speak=speak)
+                return {"ok": True, "vendor": vendor or None, "account": account}
+            case "switch_vendor":
+                from ..providers.registry import provider_defaults_for
+
+                vendor = str(args.get("vendor") or "gemini").strip().lower()
+                model = str(args.get("model") or "").strip() or None
+                base_url = str(args.get("base_url") or "").strip().rstrip("/") or None
+                if base_url and vendor == "ollama":
+                    check_base_url("ollama", base_url)
+                    self.cfg.base_urls["ollama"] = base_url
+                    os.environ["FREEFALL_OLLAMA_BASE_URL"] = base_url
+                    os.environ["OLLAMA_BASE_URL"] = base_url
+                defs = provider_defaults_for(vendor, model_override=model, base_url=base_url)
+                prev_vendor = split_spec(self.cfg.provider)[0]
+                self.cfg.provider = defs["provider"]
+                self.cfg.fast_provider = defs["fast_provider"]
+                self.cfg.decider = defs["decider"]
+                self.cfg.grounder = defs["provider"]
+                self.cfg.live_provider = defs["live_provider"]
+                if defs["vendor"] != prev_vendor:
+                    self.cfg.live_voice = defs["live_voice"]
+                if self.live is not None:
+                    speak = self.live.speak
+                    await self.live_stop(notify=False)
+                    with suppress(Exception):
+                        await self.live_start(provider=self.cfg.live_provider, speak=speak)
+                return {"ok": True, **defs}
+            case "list_models":
+                from ..providers.registry import list_provider_models, provider_defaults_for
+
+                vendor = str(args.get("vendor") or split_spec(self.cfg.provider)[0]).strip().lower()
+                base_url = str(args.get("base_url") or "").strip().rstrip("/") or self.cfg.base_url_unchecked(vendor)
+                models = await list_provider_models(
+                    vendor,
+                    api_key=self.cfg.api_key(vendor),
+                    base_url=base_url,
+                )
+                defs = provider_defaults_for(vendor, base_url=base_url)
+                return {
+                    "ok": True,
+                    "vendor": defs["vendor"],
+                    "voice_mode": defs["voice_mode"],
+                    "models": models,
+                    "voices": defs["voices"],
+                    "base_url": defs["base_url"],
+                }
+            case "verify_api_key":
+                from ..providers.registry import detect_provider_from_key, verify_provider_key
+
+                raw_key = str(args.get("api_key") or "").strip()
+                req_vendor = str(args.get("vendor") or "").strip().lower()
+                base_url = str(args.get("base_url") or "").strip().rstrip("/") or None
+                if not req_vendor or req_vendor == "auto":
+                    detected = detect_provider_from_key(raw_key)
+                    req_vendor = detected[0] if detected else split_spec(self.cfg.provider)[0]
+                if raw_key:
+                    from ..providers.registry import PROVIDER_CATALOG
+
+                    cat = PROVIDER_CATALOG.get(req_vendor, {})
+                    env_name = cat.get("key_env")
+                    if env_name:
+                        os.environ[env_name] = raw_key
+                if base_url and req_vendor == "ollama":
+                    check_base_url("ollama", base_url)
+                    self.cfg.base_urls["ollama"] = base_url
+                    os.environ["FREEFALL_OLLAMA_BASE_URL"] = base_url
+                    os.environ["OLLAMA_BASE_URL"] = base_url
+                self._rest_cooldown.clear()
+
+                res = await verify_provider_key(
+                    req_vendor,
+                    api_key=raw_key or self.cfg.api_key(req_vendor),
+                    config=self.cfg,
+                    base_url=base_url,
+                )
+                for m_spec in res.get("failed_models") or ():
+                    self._rest_cooldown[str(m_spec)] = time.monotonic() + 90.0
+                if res.get("ok"):
+                    self.cfg.provider = str(res.get("recommended_provider") or self.cfg.provider)
+                    self.cfg.fast_provider = str(res.get("fast_provider") or self.cfg.provider)
+                    self.cfg.decider = str(res.get("decider") or self.cfg.decider)
+                    self.cfg.grounder = self.cfg.provider
+                    self.cfg.live_provider = str(res.get("live_provider") or self.cfg.live_provider)
+                    voices = res.get("voices") or ()
+                    if voices and self.cfg.live_voice not in voices:
+                        self.cfg.live_voice = str(voices[0])
+                return res
             case _:
                 raise ValueError("unknown operation")

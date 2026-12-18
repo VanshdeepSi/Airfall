@@ -12,11 +12,14 @@ from __future__ import annotations
 import base64
 from typing import Any, AsyncIterator, Sequence
 
+from ..providers.gemini import format_gemini_billing_error
 from ..providers.gemini_live import (
     DEFAULT_BASE_URL,
+    GEMINI_LIVE_VOICES,
     GeminiLiveSession,
     LiveSessionConfig,
     ProviderError,
+    resolve_voice_name,
 )
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage, resample_pcm16
@@ -48,6 +51,32 @@ def usage_from(meta: dict[str, Any]) -> Usage:
     return u
 
 
+def language_codes_for(language: str | None) -> tuple[str, ...]:
+    raw = (language or "").strip().lower()
+    if raw in {"", "auto", "detect", "hinglish"}:
+        return ()
+    if raw == "en":
+        return ("en-US", "en-IN")
+    if raw == "hi":
+        return ("hi-IN",)
+    if len(raw) == 2 and raw.isalpha():
+        return (raw,)
+    return ()
+
+
+def normalize_media_resolution(value: str | None) -> str | None:
+    raw = (value or "").strip().upper()
+    if not raw:
+        return "MEDIA_RESOLUTION_HIGH"
+    if raw in {"LOW", "MEDIA_RESOLUTION_LOW"}:
+        return "MEDIA_RESOLUTION_LOW"
+    if raw in {"HIGH", "MEDIA_RESOLUTION_HIGH"}:
+        return "MEDIA_RESOLUTION_HIGH"
+    if raw in {"MEDIUM", "MEDIA_RESOLUTION_MEDIUM"}:
+        return "MEDIA_RESOLUTION_MEDIUM"
+    return raw
+
+
 class GeminiLiveBackend:
     max_fps = 1.0
     audio_rate = 16_000  # native rate; the API also resamples other rates
@@ -59,10 +88,14 @@ class GeminiLiveBackend:
         *,
         api_key: str | None,
         base_url: str = DEFAULT_BASE_URL,
-        silence_ms: int | None = 300,
+        silence_ms: int | None = 650,
+        prefix_padding_ms: int | None = 220,
         proactive_video: bool = False,
         thinking_level: str | None = None,
-        media_resolution: str | None = "MEDIA_RESOLUTION_LOW",
+        non_blocking_tools: bool = True,
+        media_resolution: str | None = "MEDIA_RESOLUTION_HIGH",
+        voice_name: str | None = "Kore",
+        language: str | None = None,
     ):
         if not api_key:
             raise ProviderError("no Gemini API key (set GEMINI_API_KEY)")
@@ -70,16 +103,22 @@ class GeminiLiveBackend:
         self.name = f"gemini-live:{self.model}"
         self._key = api_key
         self.base_url = base_url
+        level = (thinking_level or "").strip().upper() or None
         self.config = LiveSessionConfig(
             input_audio_transcription=True,
+            input_language_codes=language_codes_for(language),
             silence_duration_ms=silence_ms,
+            prefix_padding_ms=prefix_padding_ms,
             proactive_video=proactive_video,
-            thinking_level=thinking_level,
-            media_resolution=media_resolution,
+            thinking_level=level,
+            non_blocking_tools=non_blocking_tools,
+            media_resolution=normalize_media_resolution(media_resolution),
+            voice_name=resolve_voice_name(voice_name) if voice_name else None,
             max_reconnects=1_000_000,
         )
         self.session: GeminiLiveSession | None = None
         self.frames_sent = 0
+        self._audio_out_chunks = 0
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         self.session = GeminiLiveSession(
@@ -107,8 +146,8 @@ class GeminiLiveBackend:
         chunk = resample_pcm16(pcm, rate, self.audio_rate)
         await self.session.send_audio(chunk, sample_rate=self.audio_rate)
 
-    async def send_frame(self, frame: Frame, note: str = "") -> bool:
-        ok = await self.session.send_frame(frame, wait=False)
+    async def send_frame(self, frame: Frame, note: str = "", *, wait: bool = False) -> bool:
+        ok = await self.session.send_frame(frame, wait=wait)
         if ok:
             self.frames_sent += 1
         return ok
@@ -116,8 +155,10 @@ class GeminiLiveBackend:
     async def send_text(self, text: str) -> None:
         await self.session.send_text(text)
 
-    async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
-        await self.session.send_tool_response([{"id": call_id, "name": name, "response": result}])
+    async def send_tool_result(
+        self, call_id: str, name: str, result: dict, *, scheduling: str | None = None
+    ) -> None:
+        await self.session.send_tool_response([{"id": call_id, "name": name, "response": result}], scheduling=scheduling)
 
     async def events(self) -> AsyncIterator[LiveEvent]:
         s = self.session
@@ -130,7 +171,8 @@ class GeminiLiveBackend:
                 return
             if "error" in msg:
                 err = msg["error"]
-                yield LiveEvent("error", text=str(err.get("status") or err.get("code") or "error"))
+                raw_err = str(err.get("message") or err.get("status") or err.get("code") or "error")
+                yield LiveEvent("error", text=format_gemini_billing_error(raw_err, self.model))
                 continue
             call = msg.get("toolCall")
             if isinstance(call, dict):
@@ -165,7 +207,17 @@ class GeminiLiveBackend:
                             continue
                         inline = part.get("inlineData")
                         if isinstance(inline, dict) and inline.get("data"):
-                            yield LiveEvent("audio_out", audio=base64.b64decode(inline["data"]))
+                            pcm_out = base64.b64decode(inline["data"])
+                            self._audio_out_chunks += 1
+                            if self._audio_out_chunks == 1 or self._audio_out_chunks % 25 == 0:
+                                import sys
+
+                                print(
+                                    f"[gemini-live] audio_out_chunks={self._audio_out_chunks} bytes={len(pcm_out)}",
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
+                            yield LiveEvent("audio_out", audio=pcm_out)
                         if part.get("text") and not interrupted:
                             yield LiveEvent("transcript_out", text=part["text"])
                 out = sc.get("outputTranscription")
@@ -177,12 +229,22 @@ class GeminiLiveBackend:
             if isinstance(meta, dict):
                 yield LiveEvent("usage", usage=usage_from(meta))
 
+    def abort(self) -> None:
+        if self.session is not None and hasattr(self.session, "abort"):
+            self.session.abort()
+
     async def close(self) -> None:
+        self.abort()
         if self.session is not None:
             await self.session.close()
 
 
 def create(model: str, config, **kw) -> GeminiLiveBackend:
+    # Keep gemini-4-live instantaneous (sub-second tool calling): do not force
+    # planner thinkingConfig onto the real-time audio/screen session unless asked.
+    kw.setdefault("media_resolution", getattr(config, "live_media_resolution", "MEDIA_RESOLUTION_HIGH"))
+    kw.setdefault("voice_name", getattr(config, "live_voice", "Kore"))
+    kw.setdefault("language", getattr(config, "stt_language", "") or getattr(config, "language", ""))
     return GeminiLiveBackend(
         model or "gemini-4-live",
         api_key=config.api_key("gemini"),

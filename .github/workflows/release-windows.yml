@@ -1,0 +1,117 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build-windows-release:
+    name: build-windows-release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install "$env:RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$env:RUST_TOOLCHAIN"
+
+      - name: Build standalone Python brain environment
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip uv
+          uv python install 3.12 --install-dir build\py-base
+          $PyBase = Get-ChildItem build\py-base -Directory | Select-Object -First 1 -ExpandProperty FullName
+          Copy-Item -Recurse -Force $PyBase build\python
+          & .\build\python\python.exe -m ensurepip --upgrade
+          & .\build\python\python.exe -m pip install --upgrade pip
+          & .\build\python\python.exe -m pip install .
+
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y
+          }
+
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_name }}" -match '^v(.+)$') {
+            $v = $Matches[1]
+          } elseif ("${{ github.event.inputs.version }}") {
+            $v = "${{ github.event.inputs.version }}"
+          } else {
+            $v = "1.0.0"
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build Airfall binaries, portable ZIP, and .exe installer
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 `
+            -Version "${{ steps.ver.outputs.version }}" `
+            -PythonDir "$PWD\build\python"
+
+      - name: Verify staged binary self-test
+        shell: pwsh
+        run: |
+          & .\dist\Airfall-windows-x64\Airfall.exe --self-test
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: airfall-windows-dist
+          path: |
+            dist/Airfall-Setup-*.exe
+            dist/Airfall-windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: publish-release
+    needs: [build-windows-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: airfall-windows-dist
+          path: dist
+
+      - name: Create or update draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --draft --verify-tag --generate-notes --title "Airfall $TAG" || gh release upload "$TAG" dist/* --clobber

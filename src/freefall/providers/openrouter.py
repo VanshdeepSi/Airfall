@@ -16,13 +16,14 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         if not self._key:
             raise ProviderError("no OpenRouter API key (set OPENROUTER_API_KEY)")
         h = super().headers()
-        h["x-title"] = "Freefall"
+        h["x-title"] = "Airfall"
         return h
 
-    def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
-        p = super().payload(messages, images, max_tokens)
+    def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int, tools: Sequence = ()) -> dict:
+        p = super().payload(messages, images, max_tokens, tools=tools)
         # Keep latency low: no reasoning tokens unless the model requires them.
-        p["reasoning"] = {"enabled": False}
+        if self.model != "openrouter/free":
+            p["reasoning"] = {"enabled": False}
         p["usage"] = {"include": True}
         return p
 

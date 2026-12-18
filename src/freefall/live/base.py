@@ -17,6 +17,9 @@ from ..types import Frame, ToolSpec
 # Keys: in_text, in_audio, in_image, out_text, out_audio.
 PRICES: dict[str, dict[str, float]] = {
     "gemini-4-live": dict(in_text=0.75, in_audio=3.00, in_image=1.00, out_text=4.50, out_audio=12.00),
+    "gemini-4-hydrogen": dict(in_text=0.15, in_audio=0.35, in_image=0.15, out_text=0.60, out_audio=0.60),
+    "gemini-4-neon": dict(in_text=1.25, in_audio=1.25, in_image=1.25, out_text=10.00, out_audio=10.00),
+    "gemini-4-carbon": dict(in_text=2.50, in_audio=2.50, in_image=2.50, out_text=15.00, out_audio=15.00),
     "gpt-realtime-2.1": dict(in_text=4.00, in_audio=32.00, in_image=5.00, out_text=24.00, out_audio=64.00),
     "gpt-realtime-2.1-mini": dict(in_text=0.60, in_audio=10.00, in_image=0.80, out_text=2.40, out_audio=20.00),
     "qwen3.8-omni-flash-realtime": dict(in_text=0.23, in_audio=0.93, in_image=0.23, out_text=0.70, out_audio=1.87),
@@ -89,7 +92,8 @@ class LiveBackend(Protocol):
 
 
 def resample_pcm16(pcm: bytes, src: int, dst: int) -> bytes:
-    """Linear resample of mono PCM16LE. Cheap and good enough for speech."""
+    """Anti-aliased resample of mono PCM16LE. Uses a triangular low-pass window
+    when downsampling so consonants stay crisp instead of aliasing."""
     if src == dst or not pcm:
         return pcm
     import array
@@ -97,14 +101,32 @@ def resample_pcm16(pcm: bytes, src: int, dst: int) -> bytes:
     a = array.array("h")
     a.frombytes(pcm[: len(pcm) // 2 * 2])
     n = len(a)
+    if n == 0:
+        return b""
     m = max(1, int(n * dst / src))
     out = array.array("h", bytes(2 * m))
     ratio = src / dst
+    if ratio > 1.05:
+        radius = max(1.0, ratio)
+        for i in range(m):
+            center = i * ratio
+            lo = max(0, int(center - radius))
+            hi = min(n - 1, int(center + radius) + 1)
+            acc = 0.0
+            wsum = 0.0
+            for j in range(lo, hi + 1):
+                w = max(0.0, 1.0 - abs(j - center) / (radius + 1e-6))
+                if w > 0.0:
+                    acc += a[j] * w
+                    wsum += w
+            val = int(round(acc / wsum)) if wsum > 0.0 else a[min(n - 1, int(center))]
+            out[i] = max(-32768, min(32767, val))
+        return out.tobytes()
     for i in range(m):
         x = i * ratio
         j = int(x)
         f = x - j
         s0 = a[j] if j < n else a[-1]
         s1 = a[j + 1] if j + 1 < n else s0
-        out[i] = int(s0 + (s1 - s0) * f)
+        out[i] = max(-32768, min(32767, int(s0 + (s1 - s0) * f)))
     return out.tobytes()

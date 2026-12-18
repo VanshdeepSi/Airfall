@@ -55,9 +55,8 @@ def _clear_keys(monkeypatch):
 
 def test_doctor_all_good(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
-    monkeypatch.setenv("OPENAI_API_KEY", "x")
-    assert doctor_fixes(ALL_OK, {"openrouter", "openai"}, set(), Config()) == []
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert doctor_fixes(ALL_OK, {"gemini"}, set(), Config()) == []
     assert doctor_notes(Config()) == []
 
 
@@ -126,7 +125,7 @@ def test_serve_dictates_with_deepseek_only_when_it_is_the_planner(monkeypatch):
     other = Config(provider="fake:demo", decider="local")  # voice never goes to a vendor the app did not name
     serve_notes(other)
     assert other.stt == Config().stt
-    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
     cfg = Config(provider="deepseek:deepseek-flash", decider="local")
     serve_notes(cfg)
     assert cfg.stt == Config().stt

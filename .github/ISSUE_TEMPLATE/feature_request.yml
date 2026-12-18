@@ -1,0 +1,42 @@
+name: Feature Request
+description: Suggest an improvement, new Windows capability, or provider enhancement for Airfall
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - Voice & Multilingual
+        - Precision Control / UI Automation
+        - Direct2D Overlays & Trackers
+        - BYOK AI Providers & Models
+        - Memory & Workflows
+        - Website / Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Workflow Need
+      description: What Windows task is currently slow, unreliable, or missing?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, shortcut, or UI control you would like to see.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Alignment Checks
+      options:
+        - label: This keeps execution local/BYOK without requiring a paid cloud account.
+        - label: I have checked open issues to avoid duplicates.

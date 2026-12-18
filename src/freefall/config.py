@@ -87,6 +87,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "risk_timeout_s",
         "risk_fast_path",
         "confirmations",
+        "autopilot",
         "drive_allowed",
         "pointer",
         "dexter_url",
@@ -177,8 +178,10 @@ DRIVE_MAX_TURNS = 10
 
 @dataclass
 class Config:
-    provider: str = "openrouter:google/gemini-3.1-flash-lite"
-    decider: str = "openai:gpt-6-luna"
+    provider: str = "gemini:gemini-4-hydrogen"
+    fast_provider: str = "gemini:gemini-4-hydrogen"
+    decider: str = "structured:gemini:gemini-4-hydrogen"
+    thinking_level: str = "low"  # "low" | "medium" | "high" for Gemini 4 models
     dry_run: bool = True
 
     # capture
@@ -216,6 +219,8 @@ class Config:
     # that started this brain can turn it off per session (session.create
     # `confirmations: false`); other clients can only turn it on.
     confirmations: bool = True
+    # Zero-prompt autopilot mode (skips risk decider cloud calls while keeping local hard-deny rules).
+    autopilot: bool = False
     # Providers and deciders an MCP caller (freefall_run_task) or the client's
     # live.start may choose besides `provider`, `decider` and `live_provider`
     # (safety/egress.py). Local ones are always allowed. An entry without a
@@ -243,10 +248,10 @@ class Config:
     dexter_allow_cleartext: bool = False
 
     # voice
-    stt: str = "openai:gpt-4o-mini-transcribe"  # "whisper-local" keeps the audio on this Mac
-    # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
-    # = detect. Sent to the transcription call and named in the planner prompt.
+    stt: str = "gemini:gemini-4-hydrogen"  # "whisper-local" keeps audio on this device
+    # Spoken language as an ISO 639-1 code ("es", "fr", "hi", "hinglish") or "auto".
     stt_language: str = ""
+    language: str = "auto"
     partial_every_s: float = 1.0
     # Start transcribing in the pause before push to talk is released (or the
     # VAD closes an utterance), so the transcript is ready sooner
@@ -256,8 +261,10 @@ class Config:
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-4-live"
-    grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
-    live_silence_ms: int = 300  # end-of-speech silence before the live model answers
+    grounder: str = "gemini:gemini-4-hydrogen"  # "" = AX only
+    live_silence_ms: int = 650  # end-of-speech silence before the live model answers
+    live_media_resolution: str = "MEDIA_RESOLUTION_HIGH"
+    live_voice: str = "Kore"
 
     # ChatGPT plan (provider "chatgpt:"): runs the user's own Codex CLI. Off
     # unless that provider is picked. "" = find a trusted `codex` in the usual
@@ -314,6 +321,8 @@ class Config:
         stricter check of their own (whisper-local: loopback only, in
         audio/stt.loopback_url)."""
         env = os.environ.get(f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL")
+        if not env and vendor == "ollama":
+            env = os.environ.get("OLLAMA_BASE_URL")
         return (env or self.base_urls.get(vendor) or "").rstrip("/")
 
     def ollama_think(self, model: str) -> bool:

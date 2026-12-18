@@ -41,6 +41,7 @@ class FakeLiveBackend:
         self.frames_sent = 0
         self.reconnects = 0
         self.results: list[tuple[str, dict]] = []
+        self.sent_texts: list[str] = []
         self.system = ""
         self.tools: list[str] = []
         self._speaking = False
@@ -84,6 +85,7 @@ class FakeLiveBackend:
         return True
 
     async def send_text(self, text: str) -> None:
+        self.sent_texts.append(text)
         await self.q.put(LiveEvent("transcript_out", text="ok"))
         await self.q.put(LiveEvent("turn_complete"))
 

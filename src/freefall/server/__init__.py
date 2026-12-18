@@ -149,7 +149,12 @@ class Hub:
                     SyntaxError,
                     struct.error,
                     OSError,
-                ):
+                ) as exc:
+                    print(
+                        f"bad_event ({type(exc).__name__}): {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     await s.emit(
                         "error",
                         code="bad_event",
@@ -249,13 +254,28 @@ def ws_logger() -> logging.Logger:
     return log
 
 
+async def _startup_prewarm(cfg):
+    try:
+        from ..providers.gemini_live import GeminiLiveSession, prewarm_live_dns
+
+        await prewarm_live_dns(cfg.base_url("gemini"))
+        _ = GeminiLiveSession
+    except Exception:
+        pass
+
+
 async def serve(host, port, cfg):
     hub = Hub(cfg, owner_token=take_owner_token())
     path = socket_path(port)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
-        if sys.platform == "win32":
-            control = await _start_windows_control(hub, path)
-        else:
-            control = await asyncio.start_unix_server(hub.control, path)
-        async with control:
-            await asyncio.Future()
+        warm_task = asyncio.create_task(_startup_prewarm(cfg))
+        try:
+            if sys.platform == "win32":
+                control = await _start_windows_control(hub, path)
+            else:
+                control = await asyncio.start_unix_server(hub.control, path)
+            async with control:
+                await asyncio.Future()
+        finally:
+            if not warm_task.done():
+                warm_task.cancel()

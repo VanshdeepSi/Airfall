@@ -16,17 +16,23 @@ pub mod control {
     pub const HYPERLINK: i32 = 50005;
     pub const IMAGE: i32 = 50006;
     pub const LIST_ITEM: i32 = 50007;
+    pub const LIST: i32 = 50008;
     pub const MENU_ITEM: i32 = 50011;
     pub const RADIO_BUTTON: i32 = 50013;
     pub const SLIDER: i32 = 50015;
     pub const SPINNER: i32 = 50016;
     pub const TAB_ITEM: i32 = 50019;
     pub const TEXT: i32 = 50020;
+    pub const TOOL_BAR: i32 = 50021;
+    pub const TREE: i32 = 50023;
     pub const TREE_ITEM: i32 = 50024;
+    pub const GROUP: i32 = 50026;
+    pub const TABLE: i32 = 50028;
     pub const DATA_ITEM: i32 = 50029;
     pub const DOCUMENT: i32 = 50030;
     pub const SPLIT_BUTTON: i32 = 50031;
     pub const WINDOW: i32 = 50032;
+    pub const PANE: i32 = 50033;
 }
 
 pub fn role(control_type: i32) -> &'static str {
@@ -39,7 +45,8 @@ pub fn role(control_type: i32) -> &'static str {
         TAB_ITEM => "tab",
         MENU_ITEM => "menuitem",
         DATA_ITEM => "cell",
-        LIST_ITEM | TREE_ITEM => "row",
+        LIST_ITEM => "listitem",
+        TREE_ITEM => "treeitem",
         CHECK_BOX => "checkbox",
         RADIO_BUTTON => "radio",
         COMBO_BOX => "combobox",
@@ -128,14 +135,31 @@ fn non_empty(s: &str) -> Option<String> {
     (!s.trim().is_empty()).then(|| s.to_string())
 }
 
-/// `start_time` answers the start time of a pid (GetProcessTimes), so each
-/// node carries the app instance it belongs to and the core can drop nodes
-/// of any other process.
-pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode {
+fn child_container<'a>(e: &'a UiaElement, inherited: Option<&'a str>) -> Option<&'a str> {
+    let is_container = matches!(
+        e.control_type,
+        control::PANE | control::LIST | control::TREE | control::TOOL_BAR | control::TABLE | control::GROUP
+    );
+    let trimmed = e.name.trim();
+    if is_container && !trimmed.is_empty() {
+        Some(trimmed)
+    } else {
+        inherited
+    }
+}
+
+fn to_ax_with_container(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>, container: Option<&str>) -> AxNode {
+    let help = non_empty(&e.help_text);
+    let label = help.or_else(|| {
+        container
+            .filter(|c| *c != e.name.trim())
+            .map(|c| format!("in:{c}"))
+    });
+    let next_container = child_container(e, container);
     AxNode {
         role: role(e.control_type).to_string(),
         title: non_empty(&e.name),
-        label: non_empty(&e.help_text),
+        label,
         placeholder: None,
         id: non_empty(&e.automation_id),
         value: if e.is_password { None } else { e.value.clone() },
@@ -149,9 +173,19 @@ pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode 
         children: if e.is_password {
             Vec::new()
         } else {
-            e.children.iter().map(|c| to_ax(c, start_time)).collect()
+            e.children
+                .iter()
+                .map(|c| to_ax_with_container(c, start_time, next_container))
+                .collect()
         },
     }
+}
+
+/// `start_time` answers the start time of a pid (GetProcessTimes), so each
+/// node carries the app instance it belongs to and the core can drop nodes
+/// of any other process.
+pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode {
+    to_ax_with_container(e, start_time, None)
 }
 
 /// A BoundingRectangle (`[left, top, width, height]` in screen pixels) to
@@ -182,16 +216,18 @@ pub fn locate<'a>(
         el: &AxElement,
         start_time: &dyn Fn(u32) -> Option<u64>,
         target: TargetBinding,
+        container: Option<&str>,
     ) -> Option<&'a UiaElement> {
         if e.is_password || start_time(e.process_id) != Some(target.start_time) || e.process_id != target.pid {
             return None;
         }
-        let n = to_ax(
+        let n = to_ax_with_container(
             &UiaElement {
                 children: Vec::new(),
                 ..e.clone()
             },
             start_time,
+            container,
         );
         let close = |a: i64, b: i64| (a - b).abs() <= 1;
         if n.role == el.role
@@ -204,9 +240,12 @@ pub fn locate<'a>(
         {
             return Some(e);
         }
-        e.children.iter().find_map(|c| walk(c, el, start_time, target))
+        let next_container = child_container(e, container);
+        e.children
+            .iter()
+            .find_map(|c| walk(c, el, start_time, target, next_container))
     }
-    roots.iter().find_map(|r| walk(r, el, start_time, target))
+    roots.iter().find_map(|r| walk(r, el, start_time, target, None))
 }
 
 /// What the backend does through UI Automation for one action.
@@ -534,5 +573,65 @@ mod tests {
         ));
         // Drive mode (background=false) keeps Focus.
         assert_eq!(plan_act(&button, &AxAction::Focus, None, false).unwrap(), UiaAct::Focus);
+    }
+
+    #[test]
+    fn separates_listitem_from_treeitem_and_tags_container_pane() {
+        let me = TargetBinding {
+            pid: 10,
+            start_time: 99,
+        };
+        let start = |pid: u32| (pid == 10).then_some(99);
+        let mut nav = UiaElement {
+            control_type: control::TREE,
+            name: "Navigation Pane".into(),
+            is_enabled: true,
+            process_id: 10,
+            rect: [0, 80, 220, 600],
+            ..Default::default()
+        };
+        nav.children.push(UiaElement {
+            control_type: control::TREE_ITEM,
+            name: "Gallery".into(),
+            is_enabled: true,
+            process_id: 10,
+            rect: [20, 120, 180, 28],
+            ..Default::default()
+        });
+        let mut items = UiaElement {
+            control_type: control::LIST,
+            name: "Items View".into(),
+            is_enabled: true,
+            process_id: 10,
+            rect: [240, 80, 800, 600],
+            ..Default::default()
+        };
+        items.children.push(UiaElement {
+            handle: 11,
+            control_type: control::LIST_ITEM,
+            name: "report.pdf".into(),
+            is_enabled: true,
+            process_id: 10,
+            rect: [260, 140, 500, 28],
+            ..Default::default()
+        });
+        let window = UiaElement {
+            control_type: control::WINDOW,
+            name: "Downloads".into(),
+            is_enabled: true,
+            process_id: 10,
+            rect: [0, 0, 1200, 800],
+            children: vec![nav, items],
+            ..Default::default()
+        };
+        let root_ax = to_ax(&window, &start);
+        let (table, _) = element_table(&[root_ax], me, [1200, 800]);
+        let gal = table.iter().find(|e| e.title.as_deref() == Some("Gallery")).unwrap();
+        let pdf = table.iter().find(|e| e.title.as_deref() == Some("report.pdf")).unwrap();
+        assert_eq!(gal.role, "treeitem");
+        assert_eq!(gal.label.as_deref(), Some("in:Navigation Pane"));
+        assert_eq!(pdf.role, "listitem");
+        assert_eq!(pdf.label.as_deref(), Some("in:Items View"));
+        assert_eq!(locate(&[window], pdf, &start, me).unwrap().handle, 11);
     }
 }

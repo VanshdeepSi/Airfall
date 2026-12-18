@@ -1,0 +1,71 @@
+name: Bug Report
+description: Report a bug in Airfall (desktop app, voice/BYOK, overlays, DPI precision, or website)
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue with **Airfall**. Never paste API keys (`AIza...`, `sk-...`) or personal screenshots with private messages/emails.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Desktop App UI / Tray / Hotkey
+        - Voice & Audio (Mic / Live / SAPI)
+        - BYOK Provider (Gemini / OpenAI / Claude / OpenRouter / Ollama)
+        - Click Precision / DPI Scaling / UIA / Scroll
+        - Direct2D Overlays & Trackers
+        - Installer / Launch Website / Docs
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Airfall Version & Windows Build
+      placeholder: "e.g. v1.0.0, Windows 11 24H2 @ 150% DPI"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Active AI Provider
+      options:
+        - Google Gemini
+        - OpenAI
+        - Anthropic Claude
+        - OpenRouter
+        - Local Ollama / LM Studio
+        - Not applicable
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Describe the exact steps and command/mode (`Drive`, `Guide`, `Watch`, `Dry`) used.
+      placeholder: |
+        1. Set mode to Drive
+        2. Run command "..."
+        3. Observed behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted Log Snippets (Optional)
+      description: Remove any personal paths, usernames, or API keys before pasting.
+      render: text

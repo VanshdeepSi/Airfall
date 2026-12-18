@@ -56,6 +56,7 @@ LANGUAGES = {
     "pl": "Polish",
     "tr": "Turkish",
     "uk": "Ukrainian",
+    "hinglish": "Hinglish",
 }
 _CODE = re.compile(r"^[a-z]{2,3}$")
 
@@ -68,6 +69,8 @@ def normalize_language(code: str | None) -> str:
     raw = (code or "").strip().lower().replace("_", "-")
     if raw in {"", "auto", "detect"}:
         return ""
+    if raw == "hinglish":
+        return "hinglish"
     base = raw.split("-", 1)[0]
     if not _CODE.match(base):
         raise ValueError(f"unknown language {code!r}: use an ISO 639-1 code such as es, fr or pt-BR, or auto")
@@ -161,10 +164,13 @@ class OpenAITranscription:
 
 
 class GeminiTranscription:
-    _PROMPT = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech."
+    _PROMPT = (
+        "Transcribe this audio verbatim in its spoken script (preserve Devanagari or Latin words accurately). "
+        "Return only the spoken words, or an empty string if there is no speech."
+    )
 
     def __init__(self, model: str, api_key: str | None, base_url: str, language: str = ""):
-        self.model = (model or "gemini-3.5-flash-lite").removeprefix("models/")
+        self.model = (model or "gemini-4-hydrogen").removeprefix("models/")
         self.name = f"gemini:{self.model}"
         self._key = api_key
         self.base_url = base_url
@@ -175,6 +181,8 @@ class GeminiTranscription:
     def prompt(self) -> str:
         if not self.language:
             return self._PROMPT
+        if self.language == "hinglish":
+            return "The speaker uses Hinglish (Hindi-English code-switching). " + self._PROMPT
         return f"The speaker uses {language_name(self.language)}. " + self._PROMPT
 
     @property

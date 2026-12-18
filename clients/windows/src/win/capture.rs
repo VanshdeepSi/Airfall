@@ -9,7 +9,67 @@
 //! system's own live indicator, next to the client's disclosure line.
 
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+static EXCLUDED_APPS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+static RAW_CAPTURE_CACHE: OnceLock<Mutex<Option<RawCaptureSnapshot>>> = OnceLock::new();
+
+#[derive(Clone)]
+struct RawCaptureSnapshot {
+    bgra: Bgra,
+    origin: [i32; 2],
+    dpi_scale: f64,
+    captured_at: Instant,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PhysicalCrop {
+    pub jpeg_base64: String,
+    pub crop_phys_x: i32,
+    pub crop_phys_y: i32,
+    pub crop_w: u32,
+    pub crop_h: u32,
+    pub monitor_origin_x: i32,
+    pub monitor_origin_y: i32,
+    pub monitor_w: u32,
+    pub monitor_h: u32,
+    pub virtual_origin_x: i32,
+    pub virtual_origin_y: i32,
+    pub dpi_scale: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrackerRawFrame {
+    pub rgb_base64: String,
+    pub width: u32,
+    pub height: u32,
+    pub src_origin_x: i32,
+    pub src_origin_y: i32,
+    pub src_w: u32,
+    pub src_h: u32,
+    pub window_title: Option<String>,
+}
+
+pub fn set_excluded_apps(names: &[String]) {
+    let clean: Vec<String> = names
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Ok(mut guard) = EXCLUDED_APPS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+        *guard = clean;
+    }
+}
+
+fn excluded_apps_snapshot() -> Vec<String> {
+    EXCLUDED_APPS
+        .get()
+        .and_then(|m| m.lock().ok().map(|g| g.clone()))
+        .unwrap_or_default()
+}
 
 use freefall_client_core::backend::{Capture, Frame};
 use freefall_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
@@ -26,10 +86,17 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Multithread, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, ReleaseDC,
+    SRCCOPY, SelectObject,
+};
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, MONITORINFOF_PRIMARY, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+};
 use windows::core::{BOOL, Interface};
 
 use super::jpeg::Jpeg;
@@ -139,6 +206,8 @@ impl Stream {
         let pool =
             Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, 2, size).map_err(err("frame pool"))?;
         let session = pool.CreateCaptureSession(&item).map_err(err("session"))?;
+        // Suppress the distracting yellow/pink capture border on Windows 11 21H2+ (safe no-op on older builds).
+        let _ = session.SetIsBorderRequired(false);
         session.StartCapture().map_err(err("start"))?;
         Ok(Stream {
             pool,
@@ -308,6 +377,20 @@ impl WinCapture {
         }
         let d3d = &self.d3d;
         let img = self.streams.get_mut(&key).unwrap().latest(d3d)?;
+        if key == -1 {
+            let mut dx = 96u32;
+            let mut dy = 96u32;
+            let _ = unsafe { GetDpiForMonitor(m.handle, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
+            let dpi_scale = (dx.max(96) as f64) / 96.0;
+            if let Ok(mut guard) = RAW_CAPTURE_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+                *guard = Some(RawCaptureSnapshot {
+                    bgra: img.clone(),
+                    origin: [m.rect[0], m.rect[1]],
+                    dpi_scale,
+                    captured_at: Instant::now(),
+                });
+            }
+        }
         Ok((img, m.rect))
     }
 
@@ -379,9 +462,27 @@ impl Capture for WinCapture {
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let Some(keep) = &plan.keep else {
-            // Full screen: the monitor, cropped to the plan's region.
+            // Full screen: the monitor, cropped to the plan's region, masking excluded privacy apps.
+            let excluded = excluded_apps_snapshot();
             let (img, rect) = self.monitor_stream(display)?;
-            let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let mut img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            if !excluded.is_empty() {
+                for w in super::open::list_windows() {
+                    let proc_l = w.process.to_ascii_lowercase();
+                    let stem_l = proc_l.trim_end_matches(".exe");
+                    let title_l = w.title.to_ascii_lowercase();
+                    if excluded
+                        .iter()
+                        .any(|ex| proc_l.contains(ex) || stem_l == ex || (!ex.is_empty() && title_l.contains(ex)))
+                    {
+                        frame::mask_rect(
+                            &mut img,
+                            [plan.region[0], plan.region[1]],
+                            [w.rect[0] as f64, w.rect[1] as f64, w.rect[2] as f64, w.rect[3] as f64],
+                        );
+                    }
+                }
+            }
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its
@@ -435,4 +536,263 @@ impl Capture for WinCapture {
         let img = frame::composite(plan.region, &layers);
         self.encode(img, Some(target))
     }
+}
+
+pub fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+        let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[(n >> 18) & 63] as char);
+        out.push(TABLE[(n >> 12) & 63] as char);
+        out.push(if chunk.len() > 1 { TABLE[(n >> 6) & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[n & 63] as char } else { '=' });
+    }
+    out
+}
+
+fn monitor_dpi_scale(handle: HMONITOR) -> f64 {
+    let mut dx = 96u32;
+    let mut dy = 96u32;
+    let _ = unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
+    (dx.max(96) as f64) / 96.0
+}
+
+fn grab_primary_gdi_bgra() -> Result<RawCaptureSnapshot, String> {
+    let list = monitors();
+    let m = list.first().ok_or("capture: no monitor")?;
+    let w = (m.rect[2] - m.rect[0]).max(1) as i32;
+    let h = (m.rect[3] - m.rect[1]).max(1) as i32;
+    let dpi_scale = monitor_dpi_scale(m.handle);
+    unsafe {
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return Err("capture: GetDC failed".into());
+        }
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        if mem_dc.is_invalid() {
+            let _ = ReleaseDC(None, screen_dc);
+            return Err("capture: CreateCompatibleDC failed".into());
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(hbm) = CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return Err("capture: CreateDIBSection failed".into());
+        };
+        let old = SelectObject(mem_dc, hbm.into());
+        let ok = BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), m.rect[0], m.rect[1], SRCCOPY | CAPTUREBLT).is_ok();
+        let len = (w as usize) * (h as usize) * 4;
+        let mut data = vec![0u8; len];
+        if ok && !bits.is_null() {
+            std::ptr::copy_nonoverlapping(bits as *const u8, data.as_mut_ptr(), len);
+            for px in data.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+        }
+        let _ = SelectObject(mem_dc, old);
+        let _ = DeleteObject(hbm.into());
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(None, screen_dc);
+        if !ok {
+            return Err("capture: BitBlt failed".into());
+        }
+        Ok(RawCaptureSnapshot {
+            bgra: Bgra {
+                width: w as u32,
+                height: h as u32,
+                data,
+            },
+            origin: [m.rect[0], m.rect[1]],
+            dpi_scale,
+            captured_at: Instant::now(),
+        })
+    }
+}
+
+fn latest_or_fresh_raw(max_age_ms: u64) -> Result<RawCaptureSnapshot, String> {
+    let cache = RAW_CAPTURE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some(snap) = guard.as_ref()
+        && snap.captured_at.elapsed() <= Duration::from_millis(max_age_ms)
+    {
+        return Ok(snap.clone());
+    }
+    let fresh = grab_primary_gdi_bgra()?;
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(fresh.clone());
+    }
+    Ok(fresh)
+}
+
+/// Crop a 1:1 physical-resolution region (e.g. 420x420) directly from the unscaled DXGI/raw desktop buffer.
+pub fn capture_physical_crop(
+    x: f64,
+    y: f64,
+    coord_space: &str,
+    size: u32,
+    frame_w: Option<u32>,
+    frame_h: Option<u32>,
+) -> Result<PhysicalCrop, String> {
+    let snap = latest_or_fresh_raw(120)?;
+    let mw = snap.bgra.width.max(1) as f64;
+    let mh = snap.bgra.height.max(1) as f64;
+    let [mx, my] = snap.origin;
+
+    let (phys_x, phys_y) = match coord_space.trim().to_ascii_lowercase().as_str() {
+        "physical" | "screen" | "global" => (x, y),
+        "frame" | "pixels" => {
+            let fw = frame_w.unwrap_or(snap.bgra.width).max(1) as f64;
+            let fh = frame_h.unwrap_or(snap.bgra.height).max(1) as f64;
+            (mx as f64 + (x * mw / fw), my as f64 + (y * mh / fh))
+        }
+        _ => (mx as f64 + (x / 1000.0) * mw, my as f64 + (y / 1000.0) * mh),
+    };
+
+    let crop_s = size.clamp(64, snap.bgra.width.min(snap.bgra.height).max(64));
+    let half = (crop_s / 2) as f64;
+    let local_cx = (phys_x - mx as f64).clamp(0.0, (snap.bgra.width - 1) as f64);
+    let local_cy = (phys_y - my as f64).clamp(0.0, (snap.bgra.height - 1) as f64);
+    let x0 = (local_cx - half)
+        .round()
+        .clamp(0.0, snap.bgra.width.saturating_sub(crop_s) as f64) as i32;
+    let y0 = (local_cy - half)
+        .round()
+        .clamp(0.0, snap.bgra.height.saturating_sub(crop_s) as f64) as i32;
+    let crop = frame::crop(
+        &snap.bgra,
+        [0.0, 0.0],
+        [x0 as f64, y0 as f64, crop_s as f64, crop_s as f64],
+    )?;
+    let jpeg = Jpeg::new()?.encode_with_quality(&crop, 0.92)?;
+    let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    Ok(PhysicalCrop {
+        jpeg_base64: base64_encode(&jpeg),
+        crop_phys_x: mx + x0,
+        crop_phys_y: my + y0,
+        crop_w: crop.width,
+        crop_h: crop.height,
+        monitor_origin_x: mx,
+        monitor_origin_y: my,
+        monitor_w: snap.bgra.width,
+        monitor_h: snap.bgra.height,
+        virtual_origin_x: vx,
+        virtual_origin_y: vy,
+        dpi_scale: snap.dpi_scale,
+    })
+}
+
+/// Run local WinRT OCR on the raw unscaled desktop (or a `[x, y, w, h]` region).
+pub fn capture_ocr(
+    rect: Option<[f64; 4]>,
+    coord_space: &str,
+    frame_w: Option<u32>,
+    frame_h: Option<u32>,
+) -> Result<super::ocr::OcrOutput, String> {
+    let snap = latest_or_fresh_raw(80)?;
+    let mw = snap.bgra.width.max(1) as f64;
+    let mh = snap.bgra.height.max(1) as f64;
+    let mapped_rect = rect.map(|[rx, ry, rw, rh]| {
+        let (lx, ly, lw, lh) = match coord_space.trim().to_ascii_lowercase().as_str() {
+            "physical" | "screen" => (rx - snap.origin[0] as f64, ry - snap.origin[1] as f64, rw, rh),
+            "frame" | "pixels" => {
+                let fw = frame_w.unwrap_or(snap.bgra.width).max(1) as f64;
+                let fh = frame_h.unwrap_or(snap.bgra.height).max(1) as f64;
+                (rx * mw / fw, ry * mh / fh, rw * mw / fw, rh * mh / fh)
+            }
+            _ => (rx / 1000.0 * mw, ry / 1000.0 * mh, rw / 1000.0 * mw, rh / 1000.0 * mh),
+        };
+        let x0 = lx.floor().max(0.0) as u32;
+        let y0 = ly.floor().max(0.0) as u32;
+        let cw = (lw.round() as u32).clamp(16, snap.bgra.width.saturating_sub(x0).max(1));
+        let ch = (lh.round() as u32).clamp(16, snap.bgra.height.saturating_sub(y0).max(1));
+        [x0, y0, cw, ch]
+    });
+    let mut out = super::ocr::recognize_bgra(&snap.bgra, mapped_rect)?;
+    out.origin_x += snap.origin[0];
+    out.origin_y += snap.origin[1];
+    Ok(out)
+}
+
+/// Capture a compact downscaled RGB24 frame (cropped to any matching camera/video window if hinted) for 60fps local trackers.
+pub fn capture_raw_rgb_for_tracker(max_w: u32, window_hint: Option<&str>) -> Result<TrackerRawFrame, String> {
+    let snap = grab_primary_gdi_bgra()?;
+    let mut region = [
+        snap.origin[0] as f64,
+        snap.origin[1] as f64,
+        snap.bgra.width as f64,
+        snap.bgra.height as f64,
+    ];
+    let mut matched_title: Option<String> = None;
+
+    if let Some(hint) = window_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = hint.to_ascii_lowercase();
+        let auto = lower == "auto";
+        let wins = super::open::list_windows();
+        let found = wins.into_iter().find(|w| {
+            if w.minimized || w.rect[2] < 160 || w.rect[3] < 120 {
+                return false;
+            }
+            let pl = w.process.to_ascii_lowercase();
+            let tl = w.title.to_ascii_lowercase();
+            if auto {
+                pl.contains("windowscamera")
+                    || tl == "camera"
+                    || tl.contains("webcam")
+                    || tl.contains("obs")
+                    || tl.contains("meet")
+                    || tl.contains("zoom")
+            } else {
+                pl.contains(&lower) || tl.contains(&lower)
+            }
+        });
+        if let Some(w) = found {
+            if let Some(clipped) = intersect(
+                region,
+                [w.rect[0] as f64, w.rect[1] as f64, w.rect[2] as f64, w.rect[3] as f64],
+            ) && clipped[2] >= 64.0
+                && clipped[3] >= 64.0
+            {
+                region = clipped;
+                matched_title = Some(if w.title.is_empty() { w.process } else { w.title });
+            }
+        }
+    }
+
+    let cropped = frame::crop(&snap.bgra, [snap.origin[0] as f64, snap.origin[1] as f64], region)?;
+    let src_w = cropped.width;
+    let src_h = cropped.height;
+    let scaled = frame::downscale(cropped, max_w.clamp(160, 1280));
+    let mut rgb = Vec::with_capacity((scaled.width * scaled.height * 3) as usize);
+    for px in scaled.data.chunks_exact(4) {
+        rgb.push(px[2]); // R
+        rgb.push(px[1]); // G
+        rgb.push(px[0]); // B
+    }
+    Ok(TrackerRawFrame {
+        rgb_base64: base64_encode(&rgb),
+        width: scaled.width,
+        height: scaled.height,
+        src_origin_x: region[0].round() as i32,
+        src_origin_y: region[1].round() as i32,
+        src_w,
+        src_h,
+        window_title: matched_title,
+    })
 }

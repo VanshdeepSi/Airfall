@@ -96,8 +96,10 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::AX_QUERY,
 ];
 
-/// Capabilities this skeleton implements. `live` and `voice.out` come later.
+/// Capabilities the minimal headless skeleton implements.
 pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
+/// Full interactive desktop capabilities (audio, live, draw).
+pub const ALL_CAPABILITIES: [&str; 5] = ["ax.query", "ax.elements", "live", "voice.out", "draw"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -148,7 +150,7 @@ pub const PLATFORMS: [&str; 3] = ["macos", "windows", "linux"];
 pub fn platform_of(client_name: &str) -> Option<&'static str> {
     let base = client_name.split('/').next().unwrap_or_default();
     match base {
-        "freefall-windows" => Some("windows"),
+        "freefall-windows" | "kestrel-windows" | "airfall-windows" => Some("windows"),
         "freefall-linux" => Some("linux"),
         _ => None,
     }
@@ -190,9 +192,17 @@ pub struct SessionCreate {
     pub capabilities: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmations: Option<bool>,
     /// macos, windows or linux; absent: the brain assumes its own OS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_notes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_nonce: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_proof: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -324,6 +334,12 @@ pub struct SessionCreated {
     pub provider: Option<String>,
     #[serde(default)]
     pub decider: Option<String>,
+    #[serde(default)]
+    pub routines: Option<bool>,
+    #[serde(default)]
+    pub voice_local: Option<bool>,
+    #[serde(default)]
+    pub owner_proof: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -402,19 +418,32 @@ pub struct TaskUpdated {
     pub task_id: Value,
     pub state: String,
     pub title: String,
+    #[serde(default)]
+    pub notes: Option<Vec<String>>,
+    #[serde(default)]
+    pub routine: Option<Value>,
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
-/// A decoded brain event. Events this skeleton does not act on stay `Other`.
+/// A decoded brain event. Events not handled specifically stay `Other`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrainEvent {
     SessionCreated(SessionCreated),
     Label(LabelUpdated),
     Commands(Commands),
+    SafetyStarted(brain::SafetyEvent),
+    SafetyFinished(brain::SafetyEvent),
     ConfirmRequest(ConfirmRequest),
+    InkDraw(brain::InkDraw),
     Say(Say),
-    Error(ErrorEvent),
-    AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    ClockReport(brain::ClockReport),
+    Error(ErrorEvent),
+    LiveState(brain::LiveState),
+    LiveTranscript(brain::LiveTranscript),
+    LiveActivity(brain::LiveActivity),
+    AxQuery(AxQuery),
     Other(String),
 }
 
@@ -438,11 +467,18 @@ impl BrainEvent {
                 }
                 BrainEvent::Commands(batch)
             }
+            ev::SAFETY_STARTED => BrainEvent::SafetyStarted(data(&env)?),
+            ev::SAFETY_FINISHED => BrainEvent::SafetyFinished(data(&env)?),
             ev::CONFIRM_REQUEST => BrainEvent::ConfirmRequest(data(&env)?),
+            ev::INK_DRAW => BrainEvent::InkDraw(data(&env)?),
             ev::SAY => BrainEvent::Say(data(&env)?),
-            ev::ERROR => BrainEvent::Error(data(&env)?),
-            ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::CLOCK_REPORT => BrainEvent::ClockReport(data(&env)?),
+            ev::ERROR => BrainEvent::Error(data(&env)?),
+            ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
+            ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
+            ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
+            ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })
@@ -497,9 +533,9 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(BrainEvent::parse(r#"{"type":"nope","data":{}}"#).is_err());
-        assert_eq!(
-            BrainEvent::parse(r#"{"type":"clock.report","data":{"cmd_id":"c"}}"#).unwrap(),
-            BrainEvent::Other("clock.report".into())
-        );
+        match BrainEvent::parse(r#"{"type":"clock.report","data":{"cmd_id":"c"}}"#).unwrap() {
+            BrainEvent::ClockReport(r) => assert_eq!(r.cmd_id, "c"),
+            other => panic!("{other:?}"),
+        }
     }
 }

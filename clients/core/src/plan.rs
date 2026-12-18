@@ -5,6 +5,22 @@ use std::fmt;
 
 use crate::lines::{Button, Line};
 
+/// Pixels per scroll line in screenshot coordinates (matches `SCROLL_PX_PER_LINE` in brain/lines).
+pub const SCROLL_PX_PER_LINE: f64 = 40.0;
+const MAX_WHEEL_LINES_PER_EVENT: i64 = 200;
+
+fn scroll_lines(px: i64) -> i64 {
+    if px == 0 {
+        return 0;
+    }
+    let scaled = -((px as f64) / SCROLL_PX_PER_LINE).round() as i64;
+    if scaled == 0 {
+        if px > 0 { -1 } else { 1 }
+    } else {
+        scaled
+    }
+}
+
 /// How the pixels of one frame map to global points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mapping {
@@ -192,7 +208,23 @@ pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
             at(*x2, *y2)?,
             MouseUp { button: Button::Left },
         ],
-        Line::Scroll { x, y, dx, dy } => vec![at(*x, *y)?, Scroll { dx: *dx, dy: *dy }],
+        Line::Scroll { x, y, dx, dy } => {
+            let mut out = vec![at(*x, *y)?];
+            let mut lx = scroll_lines(*dx);
+            let mut ly = scroll_lines(*dy);
+            if lx == 0 && ly == 0 {
+                out.push(Scroll { dx: 0, dy: 0 });
+            } else {
+                while lx != 0 || ly != 0 {
+                    let cx = lx.clamp(-MAX_WHEEL_LINES_PER_EVENT, MAX_WHEEL_LINES_PER_EVENT);
+                    let cy = ly.clamp(-MAX_WHEEL_LINES_PER_EVENT, MAX_WHEEL_LINES_PER_EVENT);
+                    out.push(Scroll { dx: cx, dy: cy });
+                    lx -= cx;
+                    ly -= cy;
+                }
+            }
+            out
+        }
         Line::Type { text } => vec![Unicode { text: text.clone() }],
         Line::Press { keys } => keys
             .iter()
@@ -214,7 +246,9 @@ pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
         | Line::TypeElement { .. }
         | Line::FocusElement { .. }
         | Line::Open { .. }
-        | Line::NoInput { .. } => vec![],
+        | Line::FocusWindow { .. }
+        | Line::NoInput { .. }
+        | Line::Draw { .. } => vec![],
     })
 }
 
@@ -315,5 +349,31 @@ mod tests {
         assert_eq!(h.keys(), ["shift"]);
         h.clear();
         assert!(h.is_empty() && h.release_events().is_empty());
+    }
+
+    #[test]
+    fn scroll_converts_pixels_negates_direction_and_chunks_large_distances() {
+        let down = plan(&parse("scroll 640 360 0 400").unwrap(), &MAP).unwrap();
+        assert_eq!(down[1], PlannedEvent::Scroll { dx: 0, dy: -10 });
+
+        let up = plan(&parse("scroll 640 360 0 -120").unwrap(), &MAP).unwrap();
+        assert_eq!(up[1], PlannedEvent::Scroll { dx: 0, dy: 3 });
+
+        let tiny = plan(&parse("scroll 640 360 0 5").unwrap(), &MAP).unwrap();
+        assert_eq!(tiny[1], PlannedEvent::Scroll { dx: 0, dy: -1 });
+
+        let huge = plan(&parse("scroll 640 360 0 12000").unwrap(), &MAP).unwrap();
+        let scrolls: Vec<i64> = huge[1..]
+            .iter()
+            .map(|e| match e {
+                PlannedEvent::Scroll { dy, .. } => {
+                    assert!(dy.abs() <= MAX_WHEEL_LINES_PER_EVENT);
+                    *dy
+                }
+                other => panic!("unexpected event {other:?}"),
+            })
+            .collect();
+        assert!(scrolls.len() >= 2);
+        assert_eq!(scrolls.iter().sum::<i64>(), -300);
     }
 }

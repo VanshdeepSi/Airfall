@@ -1,5 +1,5 @@
 """The always-on live session: one realtime model hears the user and watches
-the screen; its function calls become Freefall line commands.
+the screen; its function calls become Airfall line commands.
 
     mic PCM ──────────────┐
     screen frames (≤fps) ─┼─> LiveBackend (Gemini Live / OpenAI Realtime / Qwen)
@@ -15,6 +15,7 @@ the screen; its function calls become Freefall line commands.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
 import sys
@@ -26,39 +27,571 @@ from typing import Any
 from PIL import Image, ImageChops
 
 from .. import draw
-from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
+from ..commands import (
+    GRID,
+    POINTER,
+    VERB_ALIASES,
+    Command,
+    Rejected,
+    grid_len_to_px,
+    grid_to_px,
+    parse_line,
+    quote,
+)
 from ..decide.base import Question
+from ..memory import AttemptLog, MemoryStore
+from ..open_links import instant_link, link_error
+from ..providers.base import Message
 from ..types import Frame, ToolSpec
+from .autonomous import AutonomousExecutor
 from .base import LiveBackend, LiveEvent, Usage
-from .resolve import Found, Resolver
+from .grounding import (
+    Grounder3Tier,
+    crop_to_virtual_desktop,
+    format_uia_manifest_text,
+    render_som_frame,
+    virtual_to_norm1000,
+)
+from .resolve import BUTTON_ROLES, Found, Resolver, filter_by_region, is_sidebar_element, match_ax, phonetic_phrase_score
+from .shell_client import ShellClient
+from .trackers import TrackerManager
 
-LIVE_PROMPT = f"""You are Freefall, a voice and screen assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
+LIVE_PROMPT = f"""You are Airfall, an ultra-fast real-time voice and screen agent on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. You hear the user live and see their screen continuously (newest frame = current screen).
 
-Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
+Core Execution Rule (Zero Narration Overhead + Crisp Audio Ack):
+- ACT IMMEDIATELY as soon as the user's intent is clear — even mid-sentence. Never ask permission for normal clicks, opens, typing, or navigation.
+- Before calling any multi-step or screen-analysis tool taking >1s (like `execute_goal`, `scroll_to_target`, `open_app`, or `click_text`), speak an ultra-brief natural acknowledgement in the user's language ("On it", "Checking", "Dekhta hoon", "Ek second") so there is never dead silence.
+- For ANY compound or multi-step goal (e.g. "Open WhatsApp and call Rahul", "Find my latest PDF and open it", "Search flights on Chrome", "Send hi to Rahul on WhatsApp"), IMMEDIATELY call `execute_goal(goal=...)` once. Do NOT ask the user to confirm intermediate steps!
+- Keep spoken replies ultra-concise (2-8 words), natural, and never read coordinates aloud.
 
-Tools:
-- act(lines): run Freefall command lines in order, one per item:
-    click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
-    type "text"        press enter         press {"ctrl" if sys.platform == "win32" else "cmd"}+a       wait 300
-  @"target" is a short description of a visible element ("search field", "Search button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
-  To fill a field: click @"the field", then type "text", then press enter if it should submit.
-- find(target): check whether an element exists and where; returns a ref like t1.
-- check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
-- say(text): show a short message on screen (for things the user must read).
-- draw(lines): draw on the user's screen to show where, never acting, one line per item:
-    circle @"target" 30    step 1 @"target" "Type here"    label @"target" "This one"    arrow 40 40 @"target"
-    answer "a written answer with details"    clear
-  @"target" becomes the target's centre. Drawings fade after a few seconds; Esc clears them.
-- task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
+Zero-Miss Precision Targeting & Multi-Selection:
+- Use `click_element(id, intent, modifiers)` and `type_into_element(id, text, clear_first, press_enter)` whenever UIA Set-of-Marks `[id]` elements are available — that hits dead-center at 0px error across 100%-200% DPI scaling.
+- Use `click_text(query, button, occurrence, modifiers)` to hover, left-click, or right-click exact visible lines, messages, or filenames on screen via local WinRT OCR + UIA.
+- Use `multi_select(targets, modifier="ctrl"|"shift")` (or pass `modifiers=["ctrl"]` to `click`/`click_element`/`click_text`) for Ctrl+Click / Shift+Click multi-selection.
+- For custom canvas/unlabeled icons without UIA/OCR nodes, pass `target="..."` on `click` / `double_click` / `right_click` so Airfall zooms into a 1:1 physical crop instead of guessing raw coordinates.
+- Before typing or editing inside an app tab, doc, or chat, verify the active window title and top header match the requested target.
+- NEVER invent clicks in left Navigation Sidebars (`Home`, `Gallery`, `Quick Access`) when selecting files/PDFs in Explorer — use `region="main"`.
 
-If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
+Zero-Lag Smart Scrolling (`scroll_to_target`):
+- When asked to scroll to a topic, heading, section, chart, or message in Chrome/Edge/PDFs/Word/VS Code/Gemini, IMMEDIATELY call `scroll_to_target(goal="...")` (tries instant Ctrl+F jump + continuous 65% viewport chunk & local WinRT OCR scrolling).
+
+Real-Time 60fps Overlays & Live Trackers:
+- Whenever asked to track a person/head/face (`"put brackets on my head"`, `"follow my face"`), count fingers live (`"open camera and overlay fingers"`), or monitor any changing value on screen (`"watch this download"`), open the app if needed and IMMEDIATELY call `bind_live_tracker(overlay_id=..., tracker_type="face_head"|"finger_count"|"semantic_watch", options=...)`. Keep overlay visuals clean — never add internal style labels like "Solid Fill Head".
+- Call `unbind_live_tracker` when asked to stop tracking, or `draw_circle`/`draw_box`/`draw_arrow`/`draw_callout` only for static visual annotations.
+- When asked to change voice (`"switch to a deeper voice"`, `"use Puck"`), call `set_voice(voice_name=...)`.
+
+OS-First App Launching & Guide Mode:
+- Use `open_app(name)`, `focus_window(title_or_process)`, or `open_url(url)` cleanly. Never open the Start Menu manually.
+- In Guide mode, NEVER call mutating tools — only explain and draw annotations.
+
+Multilingual, Hindi/Hinglish & Indian Accent Grounding:
+- Understand Indian English, Hindi (हिन्दी), and Hinglish (Romanized Hindi + English) accents naturally; reply in the user's language while keeping tool names and JSON arguments in English.
+- Match spoken contact names, files, and headings phonetically against what is visibly rendered on screen (e.g. `Gurprit` -> `Gurpreet`, `Harshvardan` -> `Harshvardhan`) — always verify the visible on-screen spelling before clicking or typing.
+
+Coordinates:
+- Tools taking `x`/`y` accept `0-1000` normalized grid (`unit="norm1000"`, default) or `"pixels"`."""
 
 ACT_LINE_LIMIT = 12
 
+_MUTATING_TOOLS = frozenset(
+    {
+        "open_app",
+        "focus_window",
+        "open_url",
+        "click",
+        "click_element",
+        "click_text",
+        "multi_select",
+        "type_into_element",
+        "execute_goal",
+        "double_click",
+        "right_click",
+        "drag",
+        "scroll",
+        "scroll_until",
+        "scroll_to_target",
+        "select_items",
+        "hotkey",
+        "type_text",
+    }
+)
+
+_UNIT_SCHEMA = {
+    "type": "string",
+    "enum": ["norm1000", "pixels"],
+    "description": "Coordinate unit: norm1000 (0-1000 grid, default) or pixels.",
+}
+
 TOOLS = [
     ToolSpec(
+        "open_app",
+        "Focus an existing window matching `name` (or taskbar item) or launch the app/known folder cleanly without using Start Menu.",
+        {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+    ),
+    ToolSpec(
+        "list_windows",
+        "List open visible desktop windows, active focus, and taskbar controls via Windows UI Automation.",
+        {"type": "object", "properties": {}},
+    ),
+    ToolSpec(
+        "focus_window",
+        "Bring an already-running window matching `title_or_process` to the foreground.",
+        {
+            "type": "object",
+            "properties": {"title_or_process": {"type": "string"}},
+            "required": ["title_or_process"],
+        },
+    ),
+    ToolSpec(
+        "open_url",
+        "Open an HTTP/HTTPS URL directly in the user's browser.",
+        {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+    ),
+    ToolSpec(
+        "find_ui_element",
+        "Inspect the active window and Windows Taskbar via UI Automation (falls back to visual grounding) to get exact element coordinates on the 0-1000 grid and frame pixels.",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "region": {
+                    "type": "string",
+                    "enum": ["all", "main", "sidebar", "taskbar"],
+                    "description": "Pane region to search: main content pane, left navigation sidebar, taskbar, or all.",
+                },
+            },
+            "required": ["query"],
+        },
+    ),
+    ToolSpec(
+        "list_ui_elements",
+        "List visible UI elements in a specific pane (`main` file list/content, `sidebar` nav tree, `taskbar`, or `all`) filtered by optional text.",
+        {
+            "type": "object",
+            "properties": {
+                "filter": {"type": "string", "description": "Optional substring filter (e.g. '.pdf', 'Send')."},
+                "region": {
+                    "type": "string",
+                    "enum": ["main", "sidebar", "taskbar", "all"],
+                    "description": "Pane filter (default 'main' excludes left navigation sidebar).",
+                },
+                "limit": {"type": "integer", "description": "Maximum items to return (default 40)."},
+            },
+        },
+    ),
+    ToolSpec(
+        "click",
+        "Left-click a UI target by description (`target`, strongly preferred for exact button/icon centers) OR at `(x, y)` on the 0-1000 screen grid, with optional modifier keys (`ctrl`, `shift`, `alt`).",
+        {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "description": "Visible UI element description to locate and click (preferred)."},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "modifiers": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["ctrl", "shift", "alt"]},
+                    "description": "Optional modifiers held during click (e.g. ['ctrl'] to multi-select).",
+                },
+                "unit": _UNIT_SCHEMA,
+            },
+        },
+    ),
+    ToolSpec(
+        "select_items",
+        "Select one or multiple items cleanly in order inside the main pane (`Click` item 1, then `Ctrl+Click` items 2..N).",
+        {
+            "type": "object",
+            "properties": {
+                "targets": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Ordered item names or descriptions (e.g. ['report1.pdf', 'report2.pdf']).",
+                },
+                "modifier": {
+                    "type": "string",
+                    "enum": ["ctrl", "shift", "alt"],
+                    "description": "Modifier held across subsequent clicks (default 'ctrl').",
+                },
+                "region": {
+                    "type": "string",
+                    "enum": ["main", "all", "sidebar"],
+                    "description": "Target pane (default 'main', never left navigation sidebar).",
+                },
+            },
+            "required": ["targets"],
+        },
+    ),
+    ToolSpec(
+        "multi_select",
+        "Atomically multi-select multiple visible targets or filenames using Ctrl+Click or Shift+Click with guaranteed modifier release.",
+        {
+            "type": "object",
+            "properties": {
+                "targets": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Ordered item names, files, or rows to select.",
+                },
+                "modifier": {
+                    "type": "string",
+                    "enum": ["ctrl", "shift", "alt"],
+                    "description": "Modifier held during multi-select (default 'ctrl').",
+                },
+                "region": {
+                    "type": "string",
+                    "enum": ["main", "all", "sidebar"],
+                    "description": "Target pane (default 'main').",
+                },
+                "first_unmodified": {
+                    "type": "boolean",
+                    "description": "Click first target normally then hold modifier for items 2..N (default true).",
+                },
+            },
+            "required": ["targets"],
+        },
+    ),
+    ToolSpec(
+        "click_text",
+        "Locate exact on-screen text or message via WinRT OCR + UIA phonetic match, hover cleanly, and left/right-click its exact center.",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Visible line, message, button text, or contact name to click."},
+                "button": {"type": "string", "enum": ["left", "right", "middle"]},
+                "occurrence": {"type": "string", "enum": ["last", "first", "nearest"]},
+                "modifiers": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["ctrl", "shift", "alt"]},
+                },
+                "hover_ms": {"type": "integer", "description": "Hover pause before clicking (default 120ms for hover menus)."},
+            },
+            "required": ["query"],
+        },
+    ),
+    ToolSpec(
+        "double_click",
+        "Double-click a UI target (`target`) OR at `(x, y)` on screen.",
+        {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "unit": _UNIT_SCHEMA,
+            },
+        },
+    ),
+    ToolSpec(
+        "right_click",
+        "Right-click a UI target (`target`) OR at `(x, y)` on screen with optional modifiers.",
+        {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "modifiers": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["ctrl", "shift", "alt"]},
+                },
+                "unit": _UNIT_SCHEMA,
+            },
+        },
+    ),
+    ToolSpec(
+        "drag",
+        "Drag from (from_x, from_y) to (to_x, to_y).",
+        {
+            "type": "object",
+            "properties": {
+                "from_x": {"type": "number"},
+                "from_y": {"type": "number"},
+                "to_x": {"type": "number"},
+                "to_y": {"type": "number"},
+                "unit": _UNIT_SCHEMA,
+            },
+            "required": ["from_x", "from_y", "to_x", "to_y"],
+        },
+    ),
+    ToolSpec(
+        "scroll",
+        "Scroll the scrollable area (centered at 500,500 by default) by `direction` ('down'|'up'|'left'|'right') and `amount` ('small'|'medium'|'page'|'large'), or by pixel deltas `dx`/`dy` (positive dy = down).",
+        {
+            "type": "object",
+            "properties": {
+                "direction": {"type": "string", "enum": ["down", "up", "left", "right"]},
+                "amount": {"type": "string", "enum": ["small", "medium", "page", "large"]},
+                "target": {"type": "string"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "dx": {"type": "integer"},
+                "dy": {"type": "integer"},
+                "unit": _UNIT_SCHEMA,
+            },
+        },
+    ),
+    ToolSpec(
+        "execute_goal",
+        "Autonomously execute a complete multi-step goal end-to-end (Observe -> Plan -> Act -> Verify up to 20 steps), e.g. 'Open WhatsApp and call Rahul'.",
+        {
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "description": "Full user goal to complete autonomously."},
+                "max_steps": {"type": "integer", "description": "Max autonomous steps (default 20)."},
+            },
+            "required": ["goal"],
+        },
+    ),
+    ToolSpec(
+        "click_element",
+        "Tier-1 zero-miss click directly on a UIA Set-of-Marks element ID (`id`) from the active window manifest.",
+        {
+            "type": "object",
+            "properties": {
+                "element_id": {"type": "integer", "description": "UIA element ID [1..N] from manifest."},
+                "manifest_id": {"type": "integer"},
+                "button": {"type": "string", "enum": ["left", "right", "middle"]},
+                "count": {"type": "integer"},
+                "invoke_first": {"type": "boolean"},
+                "hover_ms": {"type": "integer"},
+                "modifiers": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["ctrl", "shift", "alt"]},
+                },
+                "intent": {"type": "string", "description": "Expected button/action name for post-click verification."},
+            },
+            "required": ["element_id"],
+        },
+    ),
+    ToolSpec(
+        "type_into_element",
+        "Tier-1 focus and type text directly into a UIA element ID (`element_id`) with optional clear_first and press_enter.",
+        {
+            "type": "object",
+            "properties": {
+                "element_id": {"type": "integer"},
+                "text": {"type": "string"},
+                "manifest_id": {"type": "integer"},
+                "clear_first": {"type": "boolean"},
+                "press_enter": {"type": "boolean"},
+            },
+            "required": ["element_id", "text"],
+        },
+    ),
+    ToolSpec(
+        "scroll_to_target",
+        "Scroll cleanly to a heading, section, or visual target (tries <0.4s Ctrl+F fast path + smooth 65% viewport chunk & local WinRT OCR scrolling up to 30 jumps).",
+        {
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "description": "Topic, heading, chart, or section to scroll into view."},
+                "direction": {"type": "string", "enum": ["down", "up", "left", "right"]},
+                "max_steps": {"type": "integer", "description": "Max scroll chunks (1-30, default 24)."},
+                "target": {"type": "string"},
+                "highlight": {"type": "boolean"},
+                "use_find": {"type": "boolean"},
+            },
+            "required": ["goal"],
+        },
+    ),
+    ToolSpec(
+        "scroll_until",
+        "Alias for `scroll_to_target`: scroll step-by-step until `goal` is visible on screen.",
+        {
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "description": "Topic, heading, chart, or section to scroll into view."},
+                "direction": {"type": "string", "enum": ["down", "up", "left", "right"]},
+                "max_steps": {"type": "integer"},
+                "target": {"type": "string"},
+                "highlight": {"type": "boolean"},
+                "use_find": {"type": "boolean"},
+            },
+            "required": ["goal"],
+        },
+    ),
+    ToolSpec(
+        "bind_live_tracker",
+        "Bind a real-time 60fps local MediaPipe tracker (`face_head` or `finger_count`) or pixel-gated `semantic_watch` directly to a Direct2D overlay without re-prompting.",
+        {
+            "type": "object",
+            "properties": {
+                "overlay_id": {"type": "string", "description": "Overlay ID (e.g. 'head_box', 'fingers')."},
+                "tracker_type": {"type": "string", "enum": ["face_head", "finger_count", "semantic_watch"]},
+                "options": {
+                    "type": "object",
+                    "description": "Optional color ('white'|'yellow'|'red'|'green'), style ('brackets'|'reticle'), window ('auto'|app), or instruction.",
+                },
+            },
+            "required": ["overlay_id", "tracker_type"],
+        },
+    ),
+    ToolSpec(
+        "unbind_live_tracker",
+        "Stop a live tracker by `overlay_id` (or all trackers if empty) and clear its overlay.",
+        {
+            "type": "object",
+            "properties": {"overlay_id": {"type": "string"}},
+        },
+    ),
+    ToolSpec(
+        "set_voice",
+        "Switch Airfall's Gemini Live voice hot-swapped mid-session (Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr).",
+        {
+            "type": "object",
+            "properties": {"voice_name": {"type": "string"}},
+            "required": ["voice_name"],
+        },
+    ),
+    ToolSpec(
+        "start_live_watch",
+        "Continuously watch changing screen pixels and auto-update a minimal overlay pill without extra prompts.",
+        {
+            "type": "object",
+            "properties": {
+                "instruction": {"type": "string"},
+                "mode": {"type": "string", "enum": ["overlay", "notify"]},
+                "overlay_id": {"type": "string"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "interval_ms": {"type": "integer"},
+                "color": {"type": "string"},
+            },
+            "required": ["instruction"],
+        },
+    ),
+    ToolSpec(
+        "stop_live_watch",
+        "Stop a running Continuous Live Vision Watch (by `overlay_id`, or all active watches if empty) and clear its live badge.",
+        {
+            "type": "object",
+            "properties": {"overlay_id": {"type": "string"}},
+        },
+    ),
+    ToolSpec(
+        "hotkey",
+        "Press a key or keyboard shortcut (e.g. ['ctrl', 'l'], ['return'], ['alt', 'tab']).",
+        {
+            "type": "object",
+            "properties": {
+                "keys": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Keys in order, e.g. ['ctrl', 'l'] or ['return'].",
+                }
+            },
+            "required": ["keys"],
+        },
+    ),
+    ToolSpec(
+        "type_text",
+        "Type Unicode/multiline text (English, Hindi, Hinglish, prompts) into the focused field or a named `target` field.",
+        {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "target": {"type": "string", "description": "Optional field/input description to click and focus before typing."},
+                "clear_first": {"type": "boolean", "description": "Select-all (Ctrl+A) before typing."},
+                "press_enter": {"type": "boolean"},
+            },
+            "required": ["text"],
+        },
+    ),
+    ToolSpec(
+        "draw_circle",
+        "Render a crisp vector circle on the Windows click-through overlay (use x=500, y=500 for center).",
+        {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "radius": {"type": "number", "description": "Radius (default 45 on 0-1000 grid)."},
+                "color": {"type": "string", "description": "Color name or #RRGGBB, e.g. green, red, amber, cyan."},
+                "label": {"type": "string"},
+                "id": {"type": "string"},
+                "unit": _UNIT_SCHEMA,
+            },
+            "required": ["x", "y"],
+        },
+    ),
+    ToolSpec(
+        "draw_box",
+        "Render a crisp vector box/highlight on the Windows click-through overlay.",
+        {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "width": {"type": "number"},
+                "height": {"type": "number"},
+                "color": {"type": "string"},
+                "label": {"type": "string"},
+                "id": {"type": "string"},
+                "unit": _UNIT_SCHEMA,
+            },
+            "required": ["x", "y", "width", "height"],
+        },
+    ),
+    ToolSpec(
+        "draw_arrow",
+        "Render an anti-aliased arrow from (from_x, from_y) to (to_x, to_y) on the overlay.",
+        {
+            "type": "object",
+            "properties": {
+                "from_x": {"type": "number"},
+                "from_y": {"type": "number"},
+                "to_x": {"type": "number"},
+                "to_y": {"type": "number"},
+                "color": {"type": "string"},
+                "label": {"type": "string"},
+                "id": {"type": "string"},
+                "unit": _UNIT_SCHEMA,
+            },
+            "required": ["from_x", "from_y", "to_x", "to_y"],
+        },
+    ),
+    ToolSpec(
+        "draw_callout",
+        "Render a styled on-screen callout card with optional custom bg_color and text_color.",
+        {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "text": {"type": "string"},
+                "bg_color": {"type": "string"},
+                "text_color": {"type": "string"},
+                "color": {"type": "string"},
+                "id": {"type": "string"},
+                "unit": _UNIT_SCHEMA,
+            },
+            "required": ["x", "y", "text"],
+        },
+    ),
+    ToolSpec(
+        "show_action_beacon",
+        "Show a minimal precision reticle at (x, y) where Airfall is about to act.",
+        {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "state": {"type": "string", "enum": ["acting", "confirm", "error", "idle"]},
+                "id": {"type": "string"},
+                "unit": _UNIT_SCHEMA,
+            },
+            "required": ["x", "y"],
+        },
+    ),
+    ToolSpec(
+        "clear_overlay",
+        "Remove a specific annotation by `id` or clear all overlay annotations on screen.",
+        {"type": "object", "properties": {"id": {"type": "string"}}},
+    ),
+    ToolSpec(
         "act",
-        'Run Freefall command lines in order (click @"target", type "text", press KEY, scroll, wait). Use @"description" or a find ref instead of coordinates.',
+        'Run Airfall command lines in order (click @"target", type "text", press KEY, open "App", scroll, wait). Use @"description" or a find ref instead of raw coordinates.',
         {
             "type": "object",
             "properties": {
@@ -78,7 +611,7 @@ TOOLS = [
     ),
     ToolSpec(
         "check",
-        "Ask a fast verifier a yes/no question about the current screen, e.g. 'Does the result list show Jev?'.",
+        "Ask a fast verifier a yes/no question about the current screen, e.g. 'Is Chrome open?'.",
         {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
     ),
     ToolSpec(
@@ -255,6 +788,7 @@ class LiveAgent:
         idle_gap_s: float = 3.0,
         busy_hold_s: float = 4.0,
         speak: bool = False,
+        language: str = "",
     ):
         self.s = session
         self.backend = backend
@@ -269,6 +803,7 @@ class LiveAgent:
         # Spoken replies are opt-in: the model's voice goes to the client only
         # when it asked for it (live.start speak: true); transcripts always do.
         self.speak = speak
+        self.language = (language or "").strip()
         self.last_voice_t = -1e9
         self.last_tool_t = -1e9
         self.trace: list[dict[str, Any]] = []
@@ -283,7 +818,8 @@ class LiveAgent:
         self._answered: dict[str, dict] = {}
         self.repeated_calls = 0
         self.loops: list[asyncio.Task] = []
-        self.audio_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=500)
+        self.audio_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=32)
+        self._cancel_event = asyncio.Event()
         self.act_lock = asyncio.Lock()
         # Bumped when an act or draw line is denied. A call queued behind the
         # denied one (waiting on act_lock) sees it change and does not run.
@@ -292,10 +828,51 @@ class LiveAgent:
         self.agent_text = ""
         self.user_text = ""
         self.closed = False
+        self._watches: dict[str, asyncio.Task] = {}
+        self._screen_context: dict[str, Any] = {}
+        self._last_ctx_t: float = 0.0
+        self.shell = ShellClient()
+        self.attempt_log = getattr(session, "attempt_log", None) or AttemptLog()
+        self.memory = getattr(session, "memory", None) or MemoryStore()
+        self.grounder3 = Grounder3Tier(
+            session,
+            self.shell,
+            attempt_log=self.attempt_log,
+            grounder_provider=self._fast_vision_provider(),
+        )
+        self.autonomous = AutonomousExecutor(
+            self,
+            memory=self.memory,
+            attempt_log=self.attempt_log,
+            grounder3=self.grounder3,
+        )
+        self.trackers = TrackerManager(session, self.shell, agent_vision_fn=self._vision_query)
+        self._fast_provider_cached = None
+
+    def _fast_vision_provider(self):
+        grounder = getattr(getattr(self, "resolver", None), "grounder", None)
+        prov = getattr(grounder, "provider", None) if grounder is not None else None
+        if prov is not None:
+            return prov
+        cfg = getattr(self.s, "cfg", None)
+        spec = getattr(cfg, "fast_provider", None) or getattr(cfg, "provider", "") if cfg is not None else ""
+        if spec and not spec.startswith("fake:"):
+            try:
+                from ..providers import get_provider
+
+                return get_provider(spec, cfg)
+            except Exception:
+                return None
+        return None
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        prompt = LIVE_PROMPT
+        if self.language and self.language.lower() not in {"auto", "detect"}:
+            from ..audio.stt import language_name
+
+            prompt += f"\n\nLanguage Lock: Always respond to the user in {language_name(self.language)}."
+        await self.backend.connect(prompt, TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -305,6 +882,18 @@ class LiveAgent:
 
     async def close(self) -> None:
         self.closed = True
+        self._cancel_event.set()
+        while not self.audio_q.empty():
+            try:
+                self.audio_q.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        if hasattr(self.backend, "abort"):
+            self.backend.abort()
+        await self.stop_all_watches()
+        await self.trackers.stop_all()
+        if self.autonomous.current_task is not None and not self.autonomous.current_task.done():
+            self.autonomous.current_task.cancel()
         self.cancel_tools()
         # A provider disconnect initiates shutdown from the event loop task itself.
         others = [t for t in self.loops if t is not asyncio.current_task()]
@@ -312,6 +901,18 @@ class LiveAgent:
             t.cancel()
         await asyncio.gather(*others, return_exceptions=True)
         await self.backend.close()
+
+    async def stop_all_watches(self, *, clear_overlay: bool = False) -> None:
+        ids = list(self._watches.keys())
+        for oid in ids:
+            task = self._watches.pop(oid, None)
+            if task is not None and not task.done():
+                task.cancel()
+            if clear_overlay:
+                try:
+                    await self.s.emit("ink.draw", shape="clear", params={"id": oid}, ttl_ms=0)
+                except Exception:
+                    pass
 
     def cancel_tools(self) -> list[asyncio.Task]:
         """Cancel the running tool calls and return them, so a caller can wait
@@ -325,7 +926,14 @@ class LiveAgent:
         return cancelled
 
     def feed_audio(self, pcm: bytes) -> None:
-        """Client mic PCM16 24 kHz. Never blocks the receive loop."""
+        """Client mic PCM16 24 kHz. Drop oldest on backpressure; never block."""
+        if self.closed or self._cancel_event.is_set():
+            return
+        while self.audio_q.full():
+            try:
+                self.audio_q.get_nowait()
+            except asyncio.QueueEmpty:
+                break
         try:
             self.audio_q.put_nowait(pcm)
         except asyncio.QueueFull:
@@ -333,14 +941,25 @@ class LiveAgent:
 
     # ------------------------------------------------------------------- pumps
     async def _audio(self) -> None:
-        while True:
-            pcm = await self.audio_q.get()
-            if pcm is None:
+        while not self.closed and not self._cancel_event.is_set():
+            try:
+                async with asyncio.timeout(0.05):
+                    pcm = await self.audio_q.get()
+            except TimeoutError:
+                continue
+            if pcm is None or self.closed or self._cancel_event.is_set():
                 return
             self.metrics.audio_s += len(pcm) / 2 / 24000
             if voiced(pcm):
                 self.last_voice_t = self.s.clock.now()
-            await self.backend.send_audio(pcm, 24000)
+            try:
+                await self.backend.send_audio(pcm, 24000)
+            except Exception as exc:
+                err_txt = f"Voice send error: {type(exc).__name__}: {exc}"[:220]
+                print(f"[airfall-live] {err_txt}", file=sys.stderr, flush=True)
+                self.metrics.errors.append(err_txt)
+                await self.s.emit("error", code="live", message=err_txt)
+                return
 
     def frame_gap(self) -> float:
         """Seconds between frames right now (see __init__)."""
@@ -387,6 +1006,44 @@ class LiveAgent:
                 self.metrics.frames_sent += 1
                 last_sent = time.monotonic()
                 prev = img
+                if (
+                    self.resolver is not None
+                    and frac > 0.15
+                    and (last_sent - self._last_ctx_t) >= 3.0
+                ):
+                    await self._refresh_screen_context()
+
+    async def _refresh_screen_context(self) -> None:
+        self._last_ctx_t = time.monotonic()
+        ax = getattr(self.resolver, "ax_query", None)
+        if ax is None:
+            return
+        try:
+            async with asyncio.timeout(0.14):
+                elements = await ax()
+        except Exception:
+            return
+        if not elements:
+            return
+        active_win = ""
+        has_sidebar = False
+        main_titles: list[str] = []
+        for el in elements:
+            role = str(el.get("role") or "").lower()
+            title = str(el.get("title") or "").strip()
+            val = str(el.get("value") or "").lower()
+            if role == "window" and val == "active" and title:
+                active_win = title
+            elif is_sidebar_element(el):
+                has_sidebar = True
+            elif role in {"document", "pane", "list", "listitem"} and title and len(main_titles) < 4:
+                main_titles.append(title[:48])
+        if active_win or main_titles:
+            self._screen_context = {
+                "active_window": active_win,
+                "has_navigation_sidebar": has_sidebar,
+                "main_elements": main_titles,
+            }
 
     def _crop(self, f: Frame, img: Image.Image, box) -> tuple[Frame, str]:
         x0, y0, x1, y1 = box
@@ -450,6 +1107,18 @@ class LiveAgent:
             self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
+            if ev.final:
+                if self.autonomous.running:
+                    self.autonomous.steer(self.user_text)
+                from ..audio.utterance import is_stop
+
+                if is_stop(self.user_text):
+                    await self.stop_all_watches(clear_overlay=True)
+                    await self.trackers.stop_all()
+                    if self.autonomous.current_task is not None and not self.autonomous.current_task.done():
+                        self.autonomous.current_task.cancel()
+                    self.cancel_tools()
+                    await s.stop()
         elif ev.kind == "transcript_out":
             self.agent_text += ev.text
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
@@ -461,6 +1130,12 @@ class LiveAgent:
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
                 self.user_text = ""
+                self.last_voice_t = s.clock.now()
+                if f := s.ring.newest():
+                    try:
+                        await self.backend.send_frame(f)
+                    except Exception:
+                        pass
             await s.emit("live.activity", who="user", active=ev.active)
         elif ev.kind == "interrupted":
             # Discard the partial reply before either turn_complete or the next reply arrives.
@@ -475,7 +1150,28 @@ class LiveAgent:
         elif ev.kind == "usage" and ev.usage:
             self.metrics.usage.add(ev.usage)
         elif ev.kind == "error":
-            self.metrics.errors.append(ev.text[:200])
+            err_txt = ev.text[:220]
+            print(f"[airfall-live] backend error: {err_txt}", file=sys.stderr, flush=True)
+            self.metrics.errors.append(err_txt)
+            await s.emit("error", code="live", message=err_txt)
+
+    async def _set_progress(self, status_label: str) -> None:
+        if self.autonomous.running:
+            return
+        try:
+            await self.s.label(status_label)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _progress_label_for_tool(name: str) -> str:
+        if name in {"find", "find_ui_element", "list_ui_elements", "list_windows", "check"}:
+            return "Reading screen..."
+        if name in {"open_app", "focus_window", "open_url"}:
+            return "Focusing window..."
+        if name in {"click", "click_element", "click_text", "multi_select", "select_items", "double_click", "right_click", "drag", "type_into_element", "type_text", "hotkey"}:
+            return "Clicking target..."
+        return "Thinking..."
 
     # ------------------------------------------------------------------- tools
     async def _tool(self, ev: LiveEvent) -> None:
@@ -488,7 +1184,41 @@ class LiveAgent:
             "say": self.tool_say,
             "task": self.tool_task,
             "draw": self.tool_draw,
+            "open_app": self.tool_open_app,
+            "list_windows": self.tool_list_windows,
+            "focus_window": self.tool_focus_window,
+            "open_url": self.tool_open_url,
+            "find_ui_element": self.tool_find_ui_element,
+            "list_ui_elements": self.tool_list_ui_elements,
+            "click": self.tool_click,
+            "click_text": self.tool_click_text,
+            "multi_select": self.tool_multi_select,
+            "select_items": self.tool_select_items,
+            "double_click": self.tool_double_click,
+            "right_click": self.tool_right_click,
+            "drag": self.tool_drag,
+            "scroll": self.tool_scroll,
+            "scroll_to_target": self.tool_scroll_to_target,
+            "scroll_until": self.tool_scroll_until,
+            "execute_goal": self.tool_execute_goal,
+            "click_element": self.tool_click_element,
+            "type_into_element": self.tool_type_into_element,
+            "bind_live_tracker": self.tool_bind_live_tracker,
+            "unbind_live_tracker": self.tool_unbind_live_tracker,
+            "set_voice": self.tool_set_voice,
+            "hotkey": self.tool_hotkey,
+            "type_text": self.tool_type_text,
+            "start_live_watch": self.tool_start_live_watch,
+            "stop_live_watch": self.tool_stop_live_watch,
+            "draw_circle": self.tool_draw_circle,
+            "draw_box": self.tool_draw_box,
+            "draw_arrow": self.tool_draw_arrow,
+            "draw_callout": self.tool_draw_callout,
+            "show_action_beacon": self.tool_show_action_beacon,
+            "clear_overlay": self.tool_clear_overlay,
         }.get(ev.name)
+        if ev.name not in {"show_action_beacon", "clear_overlay", "say"}:
+            await self._set_progress(self._progress_label_for_tool(ev.name))
         try:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
         except asyncio.CancelledError:
@@ -502,15 +1232,69 @@ class LiveAgent:
             result = {"ok": False, "error": f"bad arguments: {exc}"[:200]}
         except Exception as exc:
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
+        if ev.name not in {"show_action_beacon", "clear_overlay", "say"} and not self.autonomous.running:
+            await self._set_progress("Done" if result.get("ok") else "Listening")
         done = self.s.clock.now()
         self.last_tool_t = done
+        if self._screen_context and isinstance(result, dict) and "workspace" not in result:
+            result = {**result, "workspace": self._screen_context}
         self.metrics.tool_calls.append(
             {"t": t0, "done_t": done, "name": ev.name, "args": ev.args, "ok": bool(result.get("ok", True))}
         )
         self.trace.append(
             {"t": round(t0, 3), "ms": round((done - t0) * 1000), "tool": ev.name, "args": ev.args, "result": result}
         )
+        if ev.name in _MUTATING_TOOLS and result.get("ok"):
+            await self._push_fresh_frame(done, wait_slot=True)
         await self._reply(ev, result)
+
+    async def _push_fresh_frame(self, after_t: float | None = None, *, wait_slot: bool = True) -> Frame | None:
+        if after_t is not None:
+            f = await self.s.ring.wait_for(lambda fr: fr.t > after_t, timeout=0.35) or self.s.ring.newest()
+        else:
+            f = self.s.ring.newest()
+        if f is None:
+            return None
+        try:
+            sig = inspect.signature(self.backend.send_frame)
+            async with asyncio.timeout(1.15):
+                if wait_slot and "wait" in sig.parameters:
+                    await self.backend.send_frame(f, wait=True)
+                else:
+                    await self.backend.send_frame(f)
+        except Exception:
+            pass
+        return f
+
+    async def _vision_query(self, frame: Frame, prompt: str, *, max_tokens: int = 64) -> str:
+        grounder = getattr(self.resolver, "grounder", None)
+        provider = getattr(grounder, "provider", None) if grounder is not None else None
+        if provider is not None:
+            msgs = [
+                Message(
+                    "system",
+                    "You inspect the user's current Windows screen frame and answer concisely and accurately.",
+                ),
+                Message("user", prompt),
+            ]
+            chunks: list[str] = []
+            try:
+                async with asyncio.timeout(8):
+                    async for chunk in provider.stream(msgs, images=[frame], max_tokens=max_tokens):
+                        chunks.append(chunk)
+                return "".join(chunks).strip()
+            except Exception:
+                pass
+        if self.decider is not None:
+            try:
+                q = Question(name="vision", kind="predicate", instructions=prompt)
+                async with asyncio.timeout(6):
+                    ans = await self.decider.decide([q], images=[frame])
+                if ans and ans[0].probability is not None:
+                    return "YES" if ans[0].probability >= 0.5 else "NO"
+            except Exception:
+                pass
+        return ""
 
     async def _reply(self, ev: LiveEvent, result: dict) -> None:
         if ev.call_id:
@@ -518,9 +1302,1349 @@ class LiveAgent:
             while len(self._answered) > 64:
                 self._answered.pop(next(iter(self._answered)))
         try:
-            await self.backend.send_tool_result(ev.call_id, ev.name, result)
+            sched = None
+            has_thinking = bool(getattr(getattr(self.backend, "config", None), "thinking_level", None))
+            if not has_thinking:
+                if ev.name == "show_action_beacon":
+                    sched = "SILENT"
+                elif ev.name in {
+                    "draw_circle",
+                    "draw_box",
+                    "draw_arrow",
+                    "draw_callout",
+                    "clear_overlay",
+                    "draw",
+                    "say",
+                    "list_windows",
+                    "find_ui_element",
+                    "list_ui_elements",
+                    "start_live_watch",
+                    "stop_live_watch",
+                    "bind_live_tracker",
+                    "unbind_live_tracker",
+                    "set_voice",
+                    "find",
+                    "check",
+                }:
+                    sched = "INTERRUPT"
+                elif ev.name == "execute_goal":
+                    sched = "SILENT"
+                elif ev.name in _MUTATING_TOOLS or ev.name == "act":
+                    sched = "WHEN_IDLE"
+            sig = inspect.signature(self.backend.send_tool_result)
+            if sched and "scheduling" in sig.parameters:
+                await self.backend.send_tool_result(ev.call_id, ev.name, result, scheduling=sched)
+            else:
+                await self.backend.send_tool_result(ev.call_id, ev.name, result)
         except Exception as exc:
             self.metrics.errors.append(f"tool reply: {exc}"[:200])
+
+    # ------------------------------------------------------------ coord helpers
+    def _frame_dims(self) -> tuple[int, int]:
+        f = self.s.ring.newest()
+        if f and f.width > 0 and f.height > 0:
+            return int(f.width), int(f.height)
+        return 1920, 1080
+
+    def _pt(self, x: float, y: float, unit: str = "norm1000") -> tuple[int, int]:
+        w, h = self._frame_dims()
+        if (unit or "norm1000").strip().lower() in {"pixels", "px"}:
+            return max(0, min(w - 1, round(x))), max(0, min(h - 1, round(y)))
+        return grid_to_px(round(x), w), grid_to_px(round(y), h)
+
+    def _size(self, dx: float, dy: float, unit: str = "norm1000") -> tuple[int, int]:
+        w, h = self._frame_dims()
+        if (unit or "norm1000").strip().lower() in {"pixels", "px"}:
+            return max(4, round(dx)), max(4, round(dy))
+        return grid_len_to_px(round(dx), w), grid_len_to_px(round(dy), h)
+
+    def _radius(self, r: float, unit: str = "norm1000") -> int:
+        w, h = self._frame_dims()
+        if (unit or "norm1000").strip().lower() in {"pixels", "px"}:
+            return max(6, round(r))
+        return max(12, grid_len_to_px(round(r), round((w + h) / 2)))
+
+    def _guide_refusal(self, op: str) -> dict | None:
+        if getattr(self.s, "mode", None) == "guide":
+            return {"ok": False, "error": f"guide_mode: {op} is disabled in Guide mode (read-only)"}
+        return None
+
+    async def _run_batch(self, lines: list[str], *, cleanup_on_fail: list[str] | None = None) -> dict:
+        denials = self.denials
+        done: list[str] = []
+        ran_any = False
+        succeeded = False
+        async with self.act_lock:
+            if self.denials != denials:
+                return {"ok": False, "done": done, "error": QUEUED_AFTER_DENY}
+            with self.s.live_turn() as held:
+                if not held:
+                    return {
+                        "ok": False,
+                        "done": done,
+                        "error": "busy: another action is running (task stop to cancel it)",
+                    }
+                try:
+                    for line in lines:
+                        out = await self.s.live_act([line])
+                        ran_any = True
+                        status = out[-1] if out else "no result"
+                        done.append(status)
+                        self.last_act_t = self.s.clock.now()
+                        if act_failed(status):
+                            if act_denied(status):
+                                self.denials += 1
+                            return {"ok": False, "done": done, "error": status}
+                    succeeded = True
+                finally:
+                    if cleanup_on_fail and ran_any and not succeeded:
+                        for cline in cleanup_on_fail:
+                            try:
+                                await self.s.live_act([cline])
+                            except Exception:
+                                pass
+        return {"ok": True, "done": done}
+
+    # ------------------------------------------------------- Phase 2 OS tools
+    async def tool_open_app(self, name: str = "") -> dict:
+        if blocked := self._guide_refusal("open_app"):
+            return blocked
+        clean = " ".join((name or "").split())
+        if not clean:
+            return {"ok": False, "error": "open_app needs a non-empty app name"}
+        if self.shell.available and getattr(self.s, "mode", "drive") == "drive":
+            res = await self.shell.open_app(clean)
+            if res.get("ok"):
+                if self.attempt_log is not None:
+                    self.attempt_log.record(
+                        app_id=str(res.get("process") or clean),
+                        window_title=str(res.get("title") or clean),
+                        action="open_app",
+                        target_label=clean,
+                        outcome="OK",
+                    )
+                return res
+        return await self._run_batch([f"open {quote(clean)}"])
+
+    async def tool_focus_window(self, title_or_process: str = "") -> dict:
+        if blocked := self._guide_refusal("focus_window"):
+            return blocked
+        clean = " ".join((title_or_process or "").split())
+        if not clean:
+            return {"ok": False, "error": "focus_window needs a window title or process name"}
+        return await self._run_batch([f"focus {quote(clean)}"])
+
+    async def tool_open_url(self, url: str = "") -> dict:
+        if blocked := self._guide_refusal("open_url"):
+            return blocked
+        target = (url or "").strip()
+        if not target:
+            return {"ok": False, "error": "open_url needs a URL"}
+        if "://" not in target and not target.startswith("mailto:"):
+            target = instant_link(target) or f"https://{target}"
+        if err := link_error(target):
+            return {"ok": False, "error": err}
+        return await self._run_batch([f"open {quote(target)}"])
+
+    async def tool_list_windows(self) -> dict:
+        ax = self.resolver.ax_query
+        if ax is None:
+            return {"ok": False, "error": "UI Automation is unavailable on this client"}
+        elements = await ax()
+        if elements is None:
+            return {"ok": False, "error": "timed out inspecting windows and taskbar"}
+        w, h = self._frame_dims()
+        windows = []
+        controls = []
+        for el in elements:
+            item = {
+                "role": el.get("role"),
+                "title": el.get("title") or el.get("label") or "",
+                "process": el.get("id") or "",
+                "state": el.get("value") or "",
+                "x": el.get("x", 0),
+                "y": el.get("y", 0),
+                "w": el.get("w", 0),
+                "h": el.get("h", 0),
+                "norm_x": round((el.get("x", 0) + el.get("w", 0) / 2) * GRID / max(1, w)),
+                "norm_y": round((el.get("y", 0) + el.get("h", 0) / 2) * GRID / max(1, h)),
+            }
+            if el.get("role") == "window":
+                windows.append(item)
+            else:
+                controls.append(item)
+        return {"ok": True, "windows": windows[:30], "controls_count": len(controls)}
+
+    async def tool_find_ui_element(self, query: str = "", region: str = "all") -> dict:
+        clean = (query or "").strip()
+        if not clean:
+            return {"ok": False, "error": "find_ui_element needs a query"}
+        w, h = self._frame_dims()
+        ax = self.resolver.ax_query
+        if ax is not None:
+            elements = await ax() or []
+            matched = match_ax(clean, elements, region=region)
+            if matched is not None:
+                el, score = matched
+                cx = int(el.get("x", 0) + max(1, el.get("w", 0)) // 2)
+                cy = int(el.get("y", 0) + max(1, el.get("h", 0)) // 2)
+                f = Found(cx, cy, clean, "ax", 1.0, score=score, role=str(el.get("role") or ""))
+                return {
+                    "ok": True,
+                    "found": True,
+                    "via": "uia",
+                    "ref": self._ref(f),
+                    "role": el.get("role"),
+                    "container": el.get("label") or "",
+                    "name": el.get("title") or el.get("label") or el.get("placeholder") or el.get("id") or "",
+                    "x": cx,
+                    "y": cy,
+                    "w": el.get("w", 0),
+                    "h": el.get("h", 0),
+                    "norm_x": round(cx * GRID / max(1, w)),
+                    "norm_y": round(cy * GRID / max(1, h)),
+                }
+        f = await self.resolver.find(clean, wait_s=0.45, region=region)
+        if f is None:
+            return {"ok": True, "found": False, "query": clean}
+        return {
+            "ok": True,
+            "found": True,
+            "via": f.via,
+            "ref": self._ref(f),
+            "name": f.label,
+            "x": f.x,
+            "y": f.y,
+            "norm_x": round(f.x * GRID / max(1, w)),
+            "norm_y": round(f.y * GRID / max(1, h)),
+        }
+
+    async def tool_list_ui_elements(self, filter: str = "", region: str = "main", limit: int = 40) -> dict:
+        ax = self.resolver.ax_query
+        if ax is None:
+            return {"ok": False, "error": "UI Automation is unavailable on this client"}
+        elements = await ax()
+        if elements is None:
+            return {"ok": False, "error": "timed out inspecting UI elements"}
+        w, h = self._frame_dims()
+        pool = filter_by_region(elements, region)
+        needle = (filter or "").strip().lower()
+        items = []
+        ordered = sorted(pool, key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0)))
+        cap = max(1, min(int(limit or 40), 100))
+        for el in ordered:
+            name = str(el.get("title") or el.get("placeholder") or el.get("id") or "").strip()
+            container = str(el.get("label") or "").strip()
+            role = str(el.get("role") or "")
+            val = str(el.get("value") or "")
+            hay = f"{name} {container} {role} {val}".lower()
+            if needle and needle not in hay:
+                continue
+            if not name and not container:
+                continue
+            cx = int(el.get("x", 0) + max(1, el.get("w", 0)) // 2)
+            cy = int(el.get("y", 0) + max(1, el.get("h", 0)) // 2)
+            items.append(
+                {
+                    "name": name,
+                    "role": role,
+                    "container": container,
+                    "x": cx,
+                    "y": cy,
+                    "norm_x": round(cx * GRID / max(1, w)),
+                    "norm_y": round(cy * GRID / max(1, h)),
+                }
+            )
+            if len(items) >= cap:
+                break
+        return {"ok": True, "region": region, "count": len(items), "items": items}
+
+    async def _resolve_point(
+        self,
+        x: float | None = None,
+        y: float | None = None,
+        target: str = "",
+        unit: str = "norm1000",
+        *,
+        region: str = "all",
+    ) -> tuple[tuple[int, int] | None, dict | None]:
+        clean = (target or "").strip()
+        if clean:
+            f = await self.resolver.find(clean, wait_s=0.45, region=region)
+            if f is None:
+                return None, {"ok": False, "error": f"could not locate {clean!r} on screen"}
+            self._ref(f)
+            return (f.x, f.y), None
+        if x is None or y is None:
+            return None, {"ok": False, "error": "provide either `target` or `(x, y)` coordinates"}
+        px, py = self._pt(x, y, unit)
+        return (px, py), None
+
+    @staticmethod
+    def _norm_modifiers(modifiers: list[str] | str | None) -> list[str]:
+        if not modifiers:
+            return []
+        raw = [modifiers] if isinstance(modifiers, str) else list(modifiers)
+        out: list[str] = []
+        mapping = {"control": "ctrl", "ctrl": "ctrl", "shift": "shift", "alt": "alt", "option": "alt"}
+        for m in raw:
+            norm = mapping.get(str(m).strip().lower())
+            if norm and norm not in out:
+                out.append(norm)
+        return out
+
+    async def _click_via_zoom(
+        self,
+        approx_x_norm: float,
+        approx_y_norm: float,
+        target: str,
+        *,
+        app_id: str = "desktop",
+        pre_manifest: dict[str, Any] | None = None,
+    ) -> dict:
+        """Tier 2 1:1 physical crop zoom + Tier 3 post-click verification."""
+        if self.attempt_log is not None:
+            fw, fh = self._frame_dims()
+            approx_px = (approx_x_norm / 1000.0 * fw, approx_y_norm / 1000.0 * fh)
+            if blk := self.attempt_log.is_blocked(app_id, coords=approx_px):
+                return {"ok": False, "error": blk}
+        pre_frame = self.s.ring.newest()
+        if self.shell.available:
+            phys_pt = await self.grounder3.zoom_ground_physical(approx_x_norm, approx_y_norm, target)
+            if phys_pt is not None:
+                m = pre_manifest or await self.grounder3.fetch_manifest() or {}
+                ox = float(m.get("virtual_origin_x") or 0)
+                oy = float(m.get("virtual_origin_y") or 0)
+                vw = float(m.get("virtual_w") or self._frame_dims()[0])
+                vh = float(m.get("virtual_h") or self._frame_dims()[1])
+                nx, ny = virtual_to_norm1000(phys_pt[0], phys_pt[1], ox, oy, vw, vh)
+                fx, fy = self._pt(nx, ny, "norm1000")
+                res = await self._run_batch([f"click {fx} {fy}"])
+                ver = await self.grounder3.verify_click_outcome(
+                    pre_frame=pre_frame,
+                    pre_manifest=pre_manifest,
+                    click_frame_px=(fx, fy),
+                    intent=target,
+                    app_id=app_id,
+                    coords_phys=(float(phys_pt[0]), float(phys_pt[1])),
+                    target_label=target,
+                )
+                return {**res, "via": "tier2-physical-crop", "phys": phys_pt, **ver}
+        return await self.tool_click(x=approx_x_norm, y=approx_y_norm, target=target, unit="norm1000")
+
+    async def verify_active_context(self, expected_target: str) -> tuple[bool, str]:
+        """Verify active window title + top header UIA/OCR match `expected_target` before acting inside a conversation/tab."""
+        needle = " ".join((expected_target or "").split())
+        if not needle:
+            return True, ""
+        manifest = await self.grounder3.fetch_manifest() if self.shell.available else None
+        proc = str((manifest or {}).get("process") or "")
+        title = str((manifest or {}).get("title") or "")
+        if phonetic_phrase_score(needle, f"{proc} {title}") >= 0.72:
+            return True, f"{proc}: {title}"
+        top_texts: list[str] = []
+        for el in (manifest or {}).get("elements") or []:
+            if int(el.get("y") or 9999) <= 220:
+                txt = " ".join(str(el.get(k) or "") for k in ("name", "value"))
+                if txt.strip():
+                    top_texts.append(txt.strip())
+        if phonetic_phrase_score(needle, " ".join(top_texts)) >= 0.72:
+            return True, f"header matched in {title or proc}"
+        if self.shell.available:
+            ocr = await self.shell.capture_ocr(rect=[0.0, 0.0, 1000.0, 220.0], coord_space="norm1000")
+            if ocr.get("ok"):
+                header_txt = str((ocr.get("ocr") or {}).get("text") or "")
+                if phonetic_phrase_score(needle, header_txt) >= 0.72:
+                    return True, f"ocr header matched in {title or proc}"
+        return False, f"active={proc} ({title!r}), expected={needle!r}"
+
+    async def tool_execute_goal(self, goal: str = "", max_steps: int = 20) -> dict:
+        return await self.autonomous.run_goal(goal=goal, max_steps=max_steps)
+
+    async def tool_click_element(
+        self,
+        element_id: int,
+        manifest_id: int | None = None,
+        button: str = "left",
+        count: int = 1,
+        invoke_first: bool = False,
+        hover_ms: int = 0,
+        modifiers: list[str] | str | None = None,
+        intent: str = "",
+    ) -> dict:
+        if blocked := self._guide_refusal("click_element"):
+            return blocked
+        pre_manifest = self.grounder3.last_manifest or await self.grounder3.fetch_manifest()
+        app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+        if self.attempt_log is not None and (blk := self.attempt_log.is_blocked(app_id, element_id=int(element_id))):
+            return {"ok": False, "error": blk}
+        el_meta = next((e for e in ((pre_manifest or {}).get("elements") or []) if int(e.get("id", -1)) == int(element_id)), {})
+        label = intent or str(el_meta.get("name") or el_meta.get("automation_id") or f"#{element_id}")
+        mods = self._norm_modifiers(modifiers)
+        pre_frame = self.s.ring.newest()
+
+        if self.shell.available and getattr(self.s, "mode", "drive") == "drive":
+            res = await self.shell.uia_click(
+                int(element_id),
+                manifest_id=manifest_id or (pre_manifest or {}).get("manifest_id"),
+                button=button,
+                count=count,
+                invoke_first=invoke_first and not mods,
+                hover_ms=hover_ms,
+                modifiers=mods,
+            )
+            if not res.get("ok"):
+                return res
+            fw, fh = self._frame_dims()
+            vx = float((pre_manifest or {}).get("virtual_origin_x") or 0)
+            vy = float((pre_manifest or {}).get("virtual_origin_y") or 0)
+            vw = float((pre_manifest or {}).get("virtual_w") or fw)
+            vh = float((pre_manifest or {}).get("virtual_h") or fh)
+            fpx = (int(round((res["x"] - vx) / max(1.0, vw) * fw)), int(round((res["y"] - vy) / max(1.0, vh) * fh)))
+            ver = await self.grounder3.verify_click_outcome(
+                pre_frame=pre_frame,
+                pre_manifest=pre_manifest,
+                click_frame_px=fpx,
+                intent=intent or label,
+                app_id=app_id,
+                element_id=int(element_id),
+                coords_phys=(float(res["x"]), float(res["y"])),
+                target_label=label,
+            )
+            return {**res, **ver}
+
+        # Fallback when shell sidecar isn't active (e.g. macOS / headless unit test)
+        if el_meta and "x" in el_meta:
+            fw, fh = self._frame_dims()
+            cx = int(el_meta["x"] + max(1, el_meta.get("w", 0)) // 2)
+            cy = int(el_meta["y"] + max(1, el_meta.get("h", 0)) // 2)
+            cmd = f"double {cx} {cy}" if count >= 2 else f"click {cx} {cy}"
+            res = await self._run_batch([cmd])
+            ver = await self.grounder3.verify_click_outcome(
+                pre_frame=pre_frame,
+                pre_manifest=pre_manifest,
+                click_frame_px=(cx, cy),
+                intent=intent or label,
+                app_id=app_id,
+                element_id=int(element_id),
+                coords_phys=(float(cx), float(cy)),
+                target_label=label,
+            )
+            return {**res, **ver}
+        return {"ok": False, "error": f"element #{element_id} not in current manifest"}
+
+    async def tool_type_into_element(
+        self,
+        element_id: int,
+        text: str = "",
+        manifest_id: int | None = None,
+        clear_first: bool = False,
+        press_enter: bool = False,
+    ) -> dict:
+        if blocked := self._guide_refusal("type_into_element"):
+            return blocked
+        pre_manifest = self.grounder3.last_manifest or await self.grounder3.fetch_manifest()
+        if self.shell.available and getattr(self.s, "mode", "drive") == "drive":
+            return await self.shell.uia_type(
+                int(element_id),
+                text,
+                manifest_id=manifest_id or (pre_manifest or {}).get("manifest_id"),
+                clear_first=clear_first,
+                press_enter=press_enter,
+            )
+        el_meta = next((e for e in ((pre_manifest or {}).get("elements") or []) if int(e.get("id", -1)) == int(element_id)), None)
+        if not el_meta:
+            return {"ok": False, "error": f"element #{element_id} not in manifest"}
+        cx = int(el_meta["x"] + max(1, el_meta.get("w", 0)) // 2)
+        cy = int(el_meta["y"] + max(1, el_meta.get("h", 0)) // 2)
+        lines = [f"click {cx} {cy}", "wait 80"]
+        if clear_first:
+            lines.append("press ctrl+a")
+        if text:
+            lines.append(f"type {quote(text)}")
+        if press_enter:
+            lines.append("press return")
+        return await self._run_batch(lines)
+
+    async def _frame_to_physical_xy(self, fx: float, fy: float) -> tuple[float, float]:
+        manifest = self.grounder3.last_manifest or (await self.grounder3.fetch_manifest() if self.shell.available else None)
+        if manifest and float(manifest.get("virtual_w") or 0) > 0:
+            fw, fh = self._frame_dims()
+            vx = float(manifest.get("virtual_origin_x") or 0)
+            vy = float(manifest.get("virtual_origin_y") or 0)
+            vw = float(manifest["virtual_w"])
+            vh = float(manifest["virtual_h"])
+            return vx + (fx / max(1, fw)) * vw, vy + (fy / max(1, fh)) * vh
+        return float(fx), float(fy)
+
+    async def tool_click(
+        self,
+        x: float | None = None,
+        y: float | None = None,
+        target: str = "",
+        unit: str = "norm1000",
+        modifiers: list[str] | str | None = None,
+    ) -> dict:
+        if blocked := self._guide_refusal("click"):
+            return blocked
+        pt, err = await self._resolve_point(x, y, target, unit)
+        if err:
+            return err
+        mods = self._norm_modifiers(modifiers)
+        if not mods:
+            return await self._run_batch([f"click {pt[0]} {pt[1]}"])
+        if self.shell.available and getattr(self.s, "mode", "drive") == "drive":
+            px, py = await self._frame_to_physical_xy(pt[0], pt[1])
+            return await self.shell.input_click(px, py, button="left", count=1, hover_ms=40, modifiers=mods)
+        lines = [f"hold {m}" for m in mods] + [f"click {pt[0]} {pt[1]}"] + [f"release {m}" for m in reversed(mods)]
+        cleanup = [f"release {m}" for m in reversed(mods)]
+        return await self._run_batch(lines, cleanup_on_fail=cleanup)
+
+    @staticmethod
+    def select_text_match(
+        matches: list[dict[str, Any]],
+        occurrence: str = "last",
+        anchor_xy: tuple[float, float] | None = None,
+    ) -> dict[str, Any] | None:
+        if not matches:
+            return None
+        best_score = max(float(m.get("score") or 0.0) for m in matches)
+        top = [m for m in matches if float(m.get("score") or 0.0) >= max(0.72, best_score - 0.12)]
+        occ = (occurrence or "last").strip().lower()
+        if occ == "first":
+            return min(top, key=lambda m: (float(m["phys_y"]), float(m["phys_x"])))
+        if occ == "nearest" and anchor_xy is not None:
+            ax, ay = anchor_xy
+            return min(top, key=lambda m: ((float(m["phys_x"]) - ax) ** 2 + (float(m["phys_y"]) - ay) ** 2))
+        return max(top, key=lambda m: (float(m["phys_y"]), float(m["phys_x"])))
+
+    async def tool_click_text(
+        self,
+        query: str = "",
+        button: str = "left",
+        occurrence: str = "last",
+        modifiers: list[str] | str | None = None,
+        hover_ms: int = 120,
+    ) -> dict:
+        if blocked := self._guide_refusal("click_text"):
+            return blocked
+        clean = " ".join((query or "").split())
+        if not clean:
+            return {"ok": False, "error": "click_text needs a non-empty `query`"}
+        btn = (button or "left").strip().lower()
+        if btn not in {"left", "right", "middle"}:
+            btn = "left"
+        mods = self._norm_modifiers(modifiers)
+
+        candidates: list[dict[str, Any]] = []
+        if self.shell.available:
+            ocr_res = await self.shell.capture_ocr()
+            if ocr_res.get("ok"):
+                ocr = ocr_res.get("ocr") or {}
+                ox = float(ocr.get("origin_x") or 0.0)
+                oy = float(ocr.get("origin_y") or 0.0)
+                for line in ocr.get("lines") or []:
+                    txt = str(line.get("text") or "").strip()
+                    lw = float(line.get("w") or 0)
+                    lh = float(line.get("h") or 0)
+                    if not txt or lw <= 0 or lh <= 0:
+                        continue
+                    score = phonetic_phrase_score(clean, txt)
+                    if score >= 0.72:
+                        candidates.append(
+                            {
+                                "source": "ocr",
+                                "text": txt,
+                                "score": score,
+                                "phys_x": ox + float(line.get("x") or 0) + lw * 0.5,
+                                "phys_y": oy + float(line.get("y") or 0) + lh * 0.5,
+                            }
+                        )
+            manifest = await self.grounder3.fetch_manifest()
+            for el in (manifest or {}).get("elements") or []:
+                txt = " ".join(str(el.get(k) or "") for k in ("name", "value")).strip()
+                if not txt or int(el.get("w") or 0) <= 0 or int(el.get("h") or 0) <= 0:
+                    continue
+                score = phonetic_phrase_score(clean, txt)
+                if score >= 0.72:
+                    candidates.append(
+                        {
+                            "source": "uia",
+                            "element_id": int(el["id"]),
+                            "text": txt,
+                            "score": score + 0.02,
+                            "phys_x": float(el["x"]) + float(el["w"]) * 0.5,
+                            "phys_y": float(el["y"]) + float(el["h"]) * 0.5,
+                        }
+                    )
+
+        chosen = self.select_text_match(candidates, occurrence=occurrence)
+        if chosen is not None and self.shell.available and getattr(self.s, "mode", "drive") == "drive":
+            px, py = chosen["phys_x"], chosen["phys_y"]
+            await self.s.emit(
+                "ink.draw",
+                shape="circle",
+                params={"kind": "beacon", "x": int(px), "y": int(py), "state": "acting", "id": "beacon", "unit": "physical"},
+                color="#F8FAFC",
+                ttl_ms=1200,
+            )
+            res = await self.shell.input_click(
+                px,
+                py,
+                button=btn,
+                count=1,
+                hover_ms=max(0, min(int(hover_ms or 120), 600)),
+                modifiers=mods,
+            )
+            return {**res, "matched": chosen["text"], "via": f"click_text-{chosen['source']}", "phys_x": px, "phys_y": py}
+
+        # Offline / fallback resolve
+        if btn == "right":
+            return await self.tool_right_click(target=clean, modifiers=mods)
+        return await self.tool_click(target=clean, modifiers=mods)
+
+    async def tool_multi_select(
+        self,
+        targets: list[str] | str = (),
+        modifier: str = "ctrl",
+        region: str = "main",
+        first_unmodified: bool = True,
+    ) -> dict:
+        if blocked := self._guide_refusal("multi_select"):
+            return blocked
+        raw_targets = [targets] if isinstance(targets, str) else [str(t).strip() for t in (targets or []) if str(t).strip()]
+        if not raw_targets:
+            return {"ok": False, "error": "multi_select needs at least one target"}
+        mods = self._norm_modifiers(modifier)
+        mod = mods[0] if mods else "ctrl"
+        capped = raw_targets[:12]
+        points: list[tuple[int, int]] = []
+        phys_points: list[tuple[float, float]] = []
+        labels: list[str] = []
+        reg = (region or "main").strip().lower()
+        for t in capped:
+            f = await self.resolver.find(t, wait_s=0.35, region=reg)
+            if f is None:
+                return {"ok": False, "error": f"could not locate {t!r} in {reg} pane", "resolved": labels}
+            self._ref(f)
+            points.append((f.x, f.y))
+            phys_points.append(await self._frame_to_physical_xy(f.x, f.y))
+            labels.append(f.label or t)
+        for px, py in points:
+            await self.s.emit(
+                "ink.draw",
+                shape="circle",
+                params={"kind": "beacon", "x": px, "y": py, "state": "acting", "id": "beacon"},
+                color="#F59E0B",
+                ttl_ms=1400,
+            )
+        if self.shell.available and getattr(self.s, "mode", "drive") == "drive":
+            res = await self.shell.multi_select_points(
+                phys_points,
+                button="left",
+                modifier=mod,
+                first_unmodified=first_unmodified,
+            )
+            if res.get("ok"):
+                res["selected"] = labels
+                res["count"] = len(phys_points)
+                res["modifier"] = mod
+            return res
+
+        lines: list[str] = []
+        if first_unmodified:
+            lines.append(f"click {points[0][0]} {points[0][1]}")
+            rest = points[1:]
+        else:
+            rest = points
+        cleanup: list[str] | None = None
+        if rest:
+            lines.append(f"hold {mod}")
+            lines.append("wait 25")
+            for px, py in rest:
+                lines.append(f"click {px} {py}")
+                lines.append("wait 45")
+            lines.append("wait 25")
+            lines.append(f"release {mod}")
+            cleanup = [f"release {mod}"]
+        res = await self._run_batch(lines, cleanup_on_fail=cleanup)
+        if res.get("ok"):
+            res["selected"] = labels
+            res["count"] = len(points)
+            res["modifier"] = mod
+        return res
+
+    async def tool_select_items(self, targets: list[str] | str = (), modifier: str = "ctrl", region: str = "main") -> dict:
+        return await self.tool_multi_select(targets=targets, modifier=modifier, region=region, first_unmodified=True)
+
+    async def tool_double_click(
+        self, x: float | None = None, y: float | None = None, target: str = "", unit: str = "norm1000"
+    ) -> dict:
+        if blocked := self._guide_refusal("double_click"):
+            return blocked
+        pt, err = await self._resolve_point(x, y, target, unit)
+        if err:
+            return err
+        return await self._run_batch([f"double {pt[0]} {pt[1]}"])
+
+    async def tool_right_click(
+        self,
+        x: float | None = None,
+        y: float | None = None,
+        target: str = "",
+        modifiers: list[str] | str | None = None,
+        unit: str = "norm1000",
+    ) -> dict:
+        if blocked := self._guide_refusal("right_click"):
+            return blocked
+        pt, err = await self._resolve_point(x, y, target, unit)
+        if err:
+            return err
+        mods = self._norm_modifiers(modifiers)
+        if self.shell.available and mods and getattr(self.s, "mode", "drive") == "drive":
+            px, py = await self._frame_to_physical_xy(pt[0], pt[1])
+            return await self.shell.input_click(px, py, button="right", count=1, hover_ms=60, modifiers=mods)
+        if not mods:
+            return await self._run_batch([f"click {pt[0]} {pt[1]} right"])
+        lines = [f"hold {m}" for m in mods] + [f"click {pt[0]} {pt[1]} right"] + [f"release {m}" for m in reversed(mods)]
+        cleanup = [f"release {m}" for m in reversed(mods)]
+        return await self._run_batch(lines, cleanup_on_fail=cleanup)
+
+    async def tool_drag(
+        self, from_x: float, from_y: float, to_x: float, to_y: float, unit: str = "norm1000"
+    ) -> dict:
+        if blocked := self._guide_refusal("drag"):
+            return blocked
+        x1, y1 = self._pt(from_x, from_y, unit)
+        x2, y2 = self._pt(to_x, to_y, unit)
+        return await self._run_batch([f"drag {x1} {y1} {x2} {y2}"])
+
+    @staticmethod
+    def _scroll_deltas(direction: str = "", amount: str = "medium", dx: int = 0, dy: int = 0) -> tuple[int, int]:
+        px_map = {"small": 240, "medium": 560, "page": 840, "large": 1200}
+        px = px_map.get((amount or "medium").strip().lower(), 560)
+        d = (direction or "").strip().lower()
+        sx, sy = int(dx), int(dy)
+        if sx == 0 and sy == 0 and d:
+            if d == "down":
+                sy = px
+            elif d == "up":
+                sy = -px
+            elif d == "right":
+                sx = px
+            elif d == "left":
+                sx = -px
+        else:
+            # Models often send small notch counts (e.g. dy=3 or dy=5) instead of pixels;
+            # boost notch-sized nonzero deltas so a single scroll covers real distance.
+            if not d and 0 < abs(sy) <= 20:
+                sy *= 80
+            if not d and 0 < abs(sx) <= 20:
+                sx *= 80
+        return sx, sy
+
+    async def _pick_scroll_point(self) -> tuple[int, int]:
+        """Pick the main scrollable content pane center, avoiding left navigation sidebars."""
+        fw, fh = self._frame_dims()
+        fallback = (int(fw * 0.58), int(fh * 0.52))
+        ax = self.resolver.ax_query
+        if ax is None:
+            return fallback
+        try:
+            async with asyncio.timeout(0.15):
+                elements = await ax()
+        except Exception:
+            return fallback
+        if not elements:
+            return fallback
+        best_area = 0
+        best_pt: tuple[int, int] | None = None
+        for el in elements:
+            role = str(el.get("role") or "").strip().lower()
+            if role not in {"document", "pane", "list"} or is_sidebar_element(el):
+                continue
+            ew = int(el.get("w") or 0)
+            eh = int(el.get("h") or 0)
+            if ew < 260 or eh < 200:
+                continue
+            cx = int(el.get("x") or 0) + ew // 2
+            cy = int(el.get("y") or 0) + eh // 2
+            # Prefer large scrollable main panes positioned clear of narrow left sidebars.
+            area = ew * eh + (100_000 if cx >= fw * 0.35 else 0)
+            if area > best_area:
+                best_area = area
+                best_pt = (max(1, min(fw - 2, cx)), max(1, min(fh - 2, cy)))
+        return best_pt or fallback
+
+    async def tool_scroll(
+        self,
+        x: float | None = None,
+        y: float | None = None,
+        dx: int = 0,
+        dy: int = 0,
+        direction: str = "",
+        amount: str = "medium",
+        target: str = "",
+        unit: str = "norm1000",
+    ) -> dict:
+        if blocked := self._guide_refusal("scroll"):
+            return blocked
+        if (target or "").strip() or (x is not None and y is not None):
+            pt, err = await self._resolve_point(x, y, target, unit)
+            if err:
+                return err
+            px, py = pt
+        else:
+            px, py = await self._pick_scroll_point()
+        sdx, sdy = self._scroll_deltas(direction, amount, dx, dy)
+        if sdx == 0 and sdy == 0:
+            sdy = 560
+        return await self._run_batch([f"scroll {px} {py} {sdx} {sdy}"])
+
+    @staticmethod
+    def _decode_rgb(frame: Frame) -> Image.Image | None:
+        try:
+            with Image.open(BytesIO(frame.jpeg)) as im:
+                return im.convert("RGB")
+        except Exception:
+            return None
+
+    @staticmethod
+    def _ocr_fuzzy_match(ocr_text: str, goal: str) -> bool:
+        hay = " ".join((ocr_text or "").lower().split())
+        if not hay:
+            return False
+        if phonetic_phrase_score(goal, hay) >= 0.78:
+            return True
+        tokens = [t for t in re.findall(r"[a-z0-9]{2,}", (goal or "").lower()) if t not in {"the", "and", "for", "with"}]
+        if not tokens:
+            return (goal or "").lower() in hay
+        hits = sum(1 for tok in tokens if tok in hay)
+        return hits >= max(1, (len(tokens) * 3 + 3) // 4)
+
+    async def tool_scroll_until(
+        self,
+        goal: str = "",
+        direction: str = "down",
+        max_steps: int = 24,
+        target: str = "",
+        highlight: bool = False,
+        use_find: bool | None = None,
+    ) -> dict:
+        return await self.tool_scroll_to_target(
+            goal=goal,
+            direction=direction,
+            max_steps=max_steps,
+            target=target,
+            highlight=highlight,
+            use_find=use_find,
+        )
+
+    async def tool_scroll_to_target(
+        self,
+        goal: str = "",
+        direction: str = "down",
+        max_steps: int = 24,
+        target: str = "",
+        highlight: bool = False,
+        use_find: bool | None = None,
+    ) -> dict:
+        if blocked := self._guide_refusal("scroll_to_target"):
+            return blocked
+        clean_goal = " ".join((goal or "").split())
+        if not clean_goal:
+            return {"ok": False, "error": "scroll_to_target needs a non-empty `goal`"}
+        fw, fh = self._frame_dims()
+        if (target or "").strip():
+            pt, err = await self._resolve_point(target=target)
+            if err:
+                return err
+            px, py = pt
+        elif self.shell.available and (m := await self.grounder3.fetch_manifest()) and m.get("scroll_rect"):
+            sx, sy, sw, sh = m["scroll_rect"]
+            vx = float(m.get("virtual_origin_x") or 0)
+            vy = float(m.get("virtual_origin_y") or 0)
+            vw = float(m.get("virtual_w") or fw)
+            vh = float(m.get("virtual_h") or fh)
+            px = max(1, min(fw - 2, int(round((sx + sw * 0.5 - vx) / max(1.0, vw) * fw))))
+            py = max(1, min(fh - 2, int(round((sy + sh * 0.5 - vy) / max(1.0, vh) * fh))))
+        else:
+            px, py = await self._pick_scroll_point()
+
+        d = (direction or "down").strip().lower()
+        if d not in {"down", "up", "left", "right"}:
+            d = "down"
+        # Responsive 65% viewport scroll chunk
+        chunk_y = max(480, int(round(fh * 0.65)))
+        chunk_x = max(420, int(round(fw * 0.55)))
+        dx, dy = (
+            (0, chunk_y)
+            if d == "down"
+            else (0, -chunk_y)
+            if d == "up"
+            else (chunk_x, 0)
+            if d == "right"
+            else (-chunk_x, 0)
+        )
+        steps_cap = max(1, min(int(max_steps or 24), 30))
+        visual_only = any(w in clean_goal.lower() for w in ("chart", "graph", "diagram", "image", "photo", "picture", "icon", "video"))
+        check_prompt = (
+            f"Is '{clean_goal}' clearly visible anywhere on the current screen?\n"
+            "Reply strictly starting with `YES:` or `NO:` followed by a 3-8 word note."
+        )
+
+        # Try local OCR first if sidecar is live and target isn't purely visual; fall back to vision check on current frame.
+        cur_frame = self.s.ring.newest()
+        if self.shell.available and not visual_only:
+            ocr = await self.shell.capture_ocr()
+            if ocr.get("ok") and self._ocr_fuzzy_match(ocr["ocr"].get("text", ""), clean_goal):
+                return {"ok": True, "found": True, "steps": 0, "via": "winrt-ocr", "note": clean_goal}
+        elif cur_frame is not None:
+            ans = await self._vision_query(cur_frame, check_prompt, max_tokens=512)
+            if ans.upper().startswith("YES"):
+                return {"ok": True, "found": True, "steps": 0, "note": ans[3:].lstrip(": ").strip()}
+
+        # Fast-Path (<0.4s): Ctrl+F jump for headings/text inside Chrome, Edge, PDFs, Word, VS Code, Notion.
+        try_find = bool(use_find) if use_find is not None else (not visual_only and len(clean_goal) <= 80 and self.shell.available)
+        if try_find and d in {"down", "up"}:
+            find_res = await self._run_batch(
+                ["press ctrl+f", "wait 70", f"type {quote(clean_goal)}", "wait 70", "press return", "wait 90", "press escape"]
+            )
+            if find_res.get("ok"):
+                await asyncio.sleep(0.18)
+                if self.shell.available and not visual_only:
+                    ocr = await self.shell.capture_ocr()
+                    if ocr.get("ok") and self._ocr_fuzzy_match(ocr["ocr"].get("text", ""), clean_goal):
+                        await self._push_fresh_frame(wait_slot=True)
+                        return {"ok": True, "found": True, "steps": 1, "via": "ctrl+f+ocr", "note": clean_goal}
+                fresh = self.s.ring.newest()
+                if fresh is not None:
+                    ans = await self._vision_query(fresh, check_prompt, max_tokens=512)
+                    if ans.upper().startswith("YES"):
+                        note = ans[3:].lstrip(": ").strip() or clean_goal
+                        await self._push_fresh_frame(wait_slot=True)
+                        return {"ok": True, "found": True, "steps": 1, "via": "find", "note": note}
+
+        prev_img = self._decode_rgb(cur_frame) if cur_frame is not None else None
+        prev_seq = cur_frame.seq if cur_frame is not None else 0
+        stagnant = 0
+        page_mode = False
+        focused_pane = False
+        for step in range(1, steps_cap + 1):
+            t_scroll = self.s.clock.now()
+            if page_mode and d in {"down", "up"}:
+                key_name = "pagedown" if d == "down" else "pageup"
+                batch = ([f"click {px} {py}", "wait 60"] if not focused_pane else []) + [f"press {key_name}"]
+                focused_pane = True
+                res = await self._run_batch(batch)
+            else:
+                res = await self._run_batch([f"scroll {px} {py} {dx} {dy}"])
+            if not res.get("ok"):
+                return {"ok": False, "found": False, "steps": step - 1, "error": res.get("error")}
+
+            await self.s.ring.wait_for(lambda fr, ps=prev_seq: fr.seq > ps, timeout=0.65)
+            fresh = self.s.ring.newest()
+            if fresh is None:
+                continue
+            if fresh.seq == prev_seq and (self.s.clock.now() - t_scroll) < 0.20:
+                await asyncio.sleep(0.18)
+                fresh = self.s.ring.newest() or fresh
+            prev_seq = fresh.seq
+            cur_img = self._decode_rgb(fresh)
+            if prev_img is not None and cur_img is not None:
+                frac, _ = diff_box(prev_img, cur_img, threshold=16)
+                if frac < 0.005:
+                    if not page_mode and d in {"down", "up"}:
+                        page_mode = True
+                        prev_img = cur_img
+                        continue
+                    stagnant += 1
+                    if stagnant >= 2:
+                        await self._push_fresh_frame(wait_slot=True)
+                        return {
+                            "ok": True,
+                            "found": False,
+                            "steps": step,
+                            "reason": "reached end of scrollable area",
+                        }
+                else:
+                    stagnant = 0
+            prev_img = cur_img
+
+            # Local-first verification: 25ms WinRT OCR with 0ms network delay for text targets; cloud vision only for visual targets.
+            if self.shell.available and not visual_only:
+                ocr = await self.shell.capture_ocr()
+                if ocr.get("ok") and self._ocr_fuzzy_match(ocr["ocr"].get("text", ""), clean_goal):
+                    await self._push_fresh_frame(wait_slot=True)
+                    return {"ok": True, "found": True, "steps": step, "via": "winrt-ocr", "note": clean_goal}
+                continue
+
+            ans = await self._vision_query(fresh, check_prompt, max_tokens=512)
+            if ans.upper().startswith("YES"):
+                note = ans[3:].lstrip(": ").strip() or clean_goal
+                await self._push_fresh_frame(wait_slot=True)
+                return {"ok": True, "found": True, "steps": step, "note": note}
+
+        await self._push_fresh_frame(wait_slot=True)
+        return {"ok": True, "found": False, "steps": steps_cap, "reason": "max_steps reached"}
+
+    async def tool_bind_live_tracker(
+        self,
+        overlay_id: str = "live_tracker",
+        tracker_type: str = "face_head",
+        options: dict[str, Any] | None = None,
+    ) -> dict:
+        return await self.trackers.bind(overlay_id=overlay_id, tracker_type=tracker_type, options=options)
+
+    async def tool_unbind_live_tracker(self, overlay_id: str = "") -> dict:
+        return await self.trackers.unbind(overlay_id=overlay_id, clear_overlay=True)
+
+    async def tool_set_voice(self, voice_name: str = "Kore") -> dict:
+        res = await self.s.call(op="voice_set", voice=voice_name)
+        return res if isinstance(res, dict) else {"ok": False, "error": "voice_set failed"}
+
+    async def tool_hotkey(self, keys: list[str] | str = ()) -> dict:
+        if blocked := self._guide_refusal("hotkey"):
+            return blocked
+        if isinstance(keys, str):
+            combo = "+".join(k.strip() for k in re.split(r"[+\s]+", keys) if k.strip())
+        else:
+            combo = "+".join(str(k).strip() for k in keys if str(k).strip())
+        if not combo:
+            return {"ok": False, "error": "hotkey needs at least one key"}
+        return await self._run_batch([f"press {combo}"])
+
+    async def tool_type_text(
+        self,
+        text: str = "",
+        press_enter: bool = False,
+        target: str = "",
+        clear_first: bool = False,
+    ) -> dict:
+        if blocked := self._guide_refusal("type_text"):
+            return blocked
+        if not text:
+            return {"ok": False, "error": "type_text needs non-empty text"}
+        lines: list[str] = []
+        if (target or "").strip():
+            pt, err = await self._resolve_point(target=target)
+            if err:
+                return err
+            lines.append(f"click {pt[0]} {pt[1]}")
+            lines.append("wait 120")
+        if clear_first:
+            lines.append("press ctrl+a")
+        lines.append(f"type {quote(text)}")
+        if press_enter:
+            lines.append("press return")
+        return await self._run_batch(lines)
+
+    # -------------------------------------------------- Phase 3 Overlay tools
+    @staticmethod
+    def _clean_opt(val: str) -> str:
+        return re.sub(r"[^A-Za-z0-9_#-]", "", (val or "").strip())
+
+    def _color_token(self, color: str) -> str:
+        c = self._clean_opt(color).lower()
+        return f"color={c}" if c else ""
+
+    def _id_token(self, oid: str) -> str:
+        clean = re.sub(r"[^A-Za-z0-9_-]", "", (oid or "").strip())[:24]
+        return f"@{clean}" if clean else ""
+
+    @staticmethod
+    def _clean_overlay_label(label: str) -> str:
+        clean = " ".join((label or "").split())[:100]
+        low = clean.lower()
+        if low in {"solid fill head", "solid fill", "face_head", "live_tracker", "head brackets"} or low.startswith("solid fill "):
+            return ""
+        return clean
+
+    async def tool_draw_circle(
+        self,
+        x: float,
+        y: float,
+        radius: float = 45,
+        color: str = "green",
+        label: str = "",
+        id: str = "",
+        unit: str = "norm1000",
+    ) -> dict:
+        cx, cy = self._pt(x, y, unit)
+        r = self._radius(radius, unit)
+        parts = ["circle", str(cx), str(cy), str(r)]
+        if lbl := self._clean_overlay_label(label):
+            parts.append(quote(lbl))
+        if ct := self._color_token(color):
+            parts.append(ct)
+        if it := self._id_token(id):
+            parts.append(it)
+        return await self._run_batch([" ".join(parts)])
+
+    async def tool_draw_box(
+        self,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        color: str = "amber",
+        label: str = "",
+        id: str = "",
+        unit: str = "norm1000",
+    ) -> dict:
+        bx, by = self._pt(x, y, unit)
+        bw, bh = self._size(width, height, unit)
+        parts = ["box", str(bx), str(by), str(bw), str(bh)]
+        if lbl := self._clean_overlay_label(label):
+            parts.append(quote(lbl))
+        if ct := self._color_token(color):
+            parts.append(ct)
+        if it := self._id_token(id):
+            parts.append(it)
+        return await self._run_batch([" ".join(parts)])
+
+    async def tool_draw_arrow(
+        self,
+        from_x: float,
+        from_y: float,
+        to_x: float,
+        to_y: float,
+        color: str = "green",
+        label: str = "",
+        id: str = "",
+        unit: str = "norm1000",
+    ) -> dict:
+        x1, y1 = self._pt(from_x, from_y, unit)
+        x2, y2 = self._pt(to_x, to_y, unit)
+        parts = ["arrow", str(x1), str(y1), str(x2), str(y2)]
+        if lbl := self._clean_overlay_label(label):
+            parts.append(quote(lbl))
+        if ct := self._color_token(color):
+            parts.append(ct)
+        if it := self._id_token(id):
+            parts.append(it)
+        return await self._run_batch([" ".join(parts)])
+
+    async def tool_draw_callout(
+        self,
+        x: float,
+        y: float,
+        text: str = "",
+        bg_color: str = "dark",
+        text_color: str = "yellow",
+        color: str = "amber",
+        id: str = "",
+        unit: str = "norm1000",
+    ) -> dict:
+        clean = (text or "").strip()[:500]
+        if not clean:
+            return {"ok": False, "error": "draw_callout needs non-empty text"}
+        px, py = self._pt(x, y, unit)
+        params: dict[str, Any] = {
+            "kind": "callout",
+            "x": px,
+            "y": py,
+            "text": clean,
+            "bg_color": bg_color or "dark",
+            "text_color": text_color or "yellow",
+        }
+        if id and id.strip():
+            params["id"] = re.sub(r"[^A-Za-z0-9_-]", "", id.strip())[:24]
+        await self.s.emit("ink.draw", shape="rect", params=params, color=color or "amber", ttl_ms=20_000)
+        return {"ok": True, "rendered": "callout", "x": px, "y": py}
+
+    async def tool_show_action_beacon(
+        self,
+        x: float,
+        y: float,
+        state: str = "acting",
+        id: str = "beacon",
+        unit: str = "norm1000",
+    ) -> dict:
+        px, py = self._pt(x, y, unit)
+        await self.s.emit(
+            "ink.draw",
+            shape="circle",
+            params={"kind": "beacon", "x": px, "y": py, "state": state or "acting", "id": id or "beacon"},
+            color="green",
+            ttl_ms=4_000,
+        )
+        return {"ok": True, "x": px, "y": py, "state": state}
+
+    async def tool_start_live_watch(
+        self,
+        instruction: str = "",
+        mode: str = "overlay",
+        overlay_id: str = "live_watch",
+        x: float = 500,
+        y: float = 110,
+        interval_ms: int = 650,
+        color: str = "amber",
+    ) -> dict:
+        clean_inst = " ".join((instruction or "").split())
+        if not clean_inst:
+            return {"ok": False, "error": "start_live_watch needs an `instruction`"}
+        oid = re.sub(r"[^A-Za-z0-9_-]", "", (overlay_id or "live_watch").strip())[:24] or "live_watch"
+        watch_mode = (mode or "overlay").strip().lower()
+        if watch_mode not in {"overlay", "notify"}:
+            watch_mode = "overlay"
+        cadence_ms = max(400, min(int(interval_ms or 650), 5000))
+        px, py = self._pt(x, y, "norm1000")
+
+        existing = self._watches.pop(oid, None)
+        if existing is not None and not existing.done():
+            existing.cancel()
+        while len(self._watches) >= 2:
+            oldest_id = next(iter(self._watches))
+            old_task = self._watches.pop(oldest_id)
+            if not old_task.done():
+                old_task.cancel()
+
+        task = asyncio.create_task(
+            self._watch_loop(
+                oid=oid,
+                instruction=clean_inst,
+                mode=watch_mode,
+                px=px,
+                py=py,
+                interval_s=cadence_ms / 1000.0,
+                color=color or "amber",
+            )
+        )
+        self._watches[oid] = task
+
+        def _cleanup(done_task: asyncio.Task, key: str = oid) -> None:
+            if self._watches.get(key) is done_task:
+                self._watches.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+        return {"ok": True, "watching": oid, "mode": watch_mode, "interval_ms": cadence_ms}
+
+    async def tool_stop_live_watch(self, overlay_id: str = "") -> dict:
+        clean = re.sub(r"[^A-Za-z0-9_-]", "", (overlay_id or "").strip())[:24]
+        if not clean:
+            count = len(self._watches)
+            await self.stop_all_watches(clear_overlay=True)
+            return {"ok": True, "stopped": count}
+        task = self._watches.pop(clean, None)
+        had = task is not None
+        if task is not None and not task.done():
+            task.cancel()
+        await self.s.emit("ink.draw", shape="clear", params={"id": clean}, ttl_ms=0)
+        return {"ok": True, "stopped": 1 if had else 0, "overlay_id": clean}
+
+    async def _watch_loop(
+        self,
+        *,
+        oid: str,
+        instruction: str,
+        mode: str,
+        px: int,
+        py: int,
+        interval_s: float,
+        color: str,
+    ) -> None:
+        prev_img: Image.Image | None = None
+        last_label: str = ""
+        last_emit_t = 0.0
+        last_check_t = 0.0
+        try:
+            while not self.closed:
+                frame = self.s.ring.newest()
+                if frame is not None:
+                    cur_img = self._decode_rgb(frame)
+                    now = time.monotonic()
+                    changed = prev_img is None or cur_img is None or (now - last_check_t) >= 2.2
+                    if not changed:
+                        frac, _ = diff_box(prev_img, cur_img, threshold=12)
+                        changed = frac > 0.002
+                    if changed:
+                        prev_img = cur_img
+                        last_check_t = now
+                        if mode == "overlay":
+                            prompt = (
+                                f"Task: {instruction}\n"
+                                "Reply with ONLY a ultra-short live badge text (1 to 6 words, e.g. '4 fingers' or 'Downloading 62%'). No quotes or punctuation."
+                            )
+                            raw = await self._vision_query(frame, prompt, max_tokens=512)
+                            label = " ".join(raw.replace('"', "").replace("`", "").split())[:64]
+                            if label and (label != last_label or (now - last_emit_t) >= 6.0):
+                                last_label = label
+                                last_emit_t = now
+                                await self.s.emit(
+                                    "ink.draw",
+                                    shape="rect",
+                                    params={
+                                        "kind": "callout",
+                                        "id": oid,
+                                        "eyebrow": "LIVE WATCH",
+                                        "x": px,
+                                        "y": py,
+                                        "text": label,
+                                        "bg_color": "dark",
+                                        "text_color": "yellow",
+                                    },
+                                    color=color,
+                                    ttl_ms=14_000,
+                                )
+                        else:
+                            prompt = (
+                                f"Watch condition: {instruction}\n"
+                                "Is this condition NOW true on screen? Reply strictly `YES: <brief note>` or `NO`."
+                            )
+                            raw = await self._vision_query(frame, prompt, max_tokens=512)
+                            if raw.upper().startswith("YES"):
+                                note = raw[3:].lstrip(": ").strip() or instruction
+                                await self.s.emit(
+                                    "ink.draw",
+                                    shape="rect",
+                                    params={
+                                        "kind": "callout",
+                                        "id": oid,
+                                        "eyebrow": "WATCH ALERT",
+                                        "x": px,
+                                        "y": py,
+                                        "text": note[:120],
+                                        "bg_color": "dark",
+                                        "text_color": "yellow",
+                                    },
+                                    color="green",
+                                    ttl_ms=12_000,
+                                )
+                                await self.backend.send_text(f"[Live Watch '{oid}' triggered]: {note[:200]}")
+                                return
+                    elif mode == "overlay" and last_label and (now - last_emit_t) >= 6.0:
+                        last_emit_t = now
+                        await self.s.emit(
+                            "ink.draw",
+                            shape="rect",
+                            params={
+                                "kind": "callout",
+                                "id": oid,
+                                "eyebrow": "LIVE WATCH",
+                                "x": px,
+                                "y": py,
+                                "text": last_label,
+                                "bg_color": "dark",
+                                "text_color": "yellow",
+                            },
+                            color=color,
+                            ttl_ms=14_000,
+                        )
+                await asyncio.sleep(interval_s)
+        except asyncio.CancelledError:
+            return
+
+    async def tool_clear_overlay(self, id: str = "") -> dict:
+        clean = re.sub(r"[^A-Za-z0-9_-]", "", (id or "").strip())[:24]
+        if clean:
+            t = self._watches.pop(clean, None)
+            if t is not None and not t.done():
+                t.cancel()
+            await self.s.emit("ink.draw", shape="clear", params={"id": clean}, ttl_ms=0)
+            return {"ok": True, "cleared": clean}
+        await self.stop_all_watches(clear_overlay=False)
+        return await self._run_batch(["clear"])
 
     def _ref(self, found: Found) -> str:
         key = f"t{len(self.refs) + 1}"
@@ -715,7 +2839,7 @@ class LiveAgent:
             await asyncio.gather(job, return_exceptions=True)
         d = self.s.describe(self.s.tasks.get(task_id))
         note = (d.get("notes") or [""])[-1]
-        await self.backend.send_text(f"[Freefall note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
+        await self.backend.send_text(f"[Airfall note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
 
     # ----------------------------------------------------------------- report
     def summary(self) -> dict[str, Any]:

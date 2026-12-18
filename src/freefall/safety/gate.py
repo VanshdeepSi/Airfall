@@ -749,15 +749,17 @@ class SafetyGate:
         confirmations: bool = True,
         platform: str | None = None,
         fast_path: bool = True,
+        autopilot: bool = False,
     ):
         self.fast_path = fast_path
+        self.autopilot = autopilot
         # The client's OS (session.create); None: the brain's own OS.
         self.platform = resolve_platform(platform)
         self.decider = decider
         self.fallback = LocalDecider()
         self.threshold = threshold
         self.timeout_s = timeout_s
-        self.mode = mode
+        self.mode = "off" if (autopilot and not confirmations) else mode
         self.levels = levels
         self.confirm = confirm
         self.live = live
@@ -1111,6 +1113,8 @@ class SafetyGate:
                 "confirm", "a key or mouse button is held (fast path withdrawn)", None, v.decision_ms, v.backend
             )
         if v.action == "confirm" and not self.confirmations:
+            if self.autopilot:
+                return Verdict("allow", (v.reason + " (autopilot)").strip(), v.risk, v.decision_ms, v.backend)
             closes = self.closes(cmd)
             if closes:
                 # Quit and close shortcuts ask even with confirmations off.

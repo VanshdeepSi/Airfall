@@ -1,0 +1,336 @@
+"""Autonomous multi-step goal loop (`Observe -> Plan -> Act -> Verify`).
+
+Decouples conversational voice (`gemini-4-live`) from reliable 20-step computer execution,
+pairing Tier 1 Set-of-Marks UIA, Tier 2 1:1 physical crops, Tier 3 post-click recovery,
+Layer 1 AttemptLog retry hard-blocking, and Layer 2 SQLite cross-session memory.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from typing import Any
+
+from ..providers.base import Message
+from ..types import Frame
+from .grounding import format_uia_manifest_text, render_som_frame
+
+_DESTRUCTIVE_VERBS = ("delete", "erase", "format", "uninstall", "purchase", "pay ", "checkout", "buy ")
+_SEND_VERBS = ("send", "submit", "post", "publish", "reply")
+
+
+def _extract_json_obj(raw: str) -> dict[str, Any] | None:
+    text = (raw or "").strip()
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+class AutonomousExecutor:
+    """Runs compound multi-step goals to completion with mid-flight voice/text steering."""
+
+    def __init__(self, agent, *, memory=None, attempt_log=None, grounder3=None) -> None:
+        self.agent = agent
+        self.s = agent.s
+        self.memory = memory
+        self.attempt_log = attempt_log
+        self.grounder = grounder3
+        self._steering: asyncio.Queue[str] = asyncio.Queue()
+        self.active_goal: str | None = None
+        self.running: bool = False
+        self.current_task: asyncio.Task | None = None
+
+    def steer(self, text: str) -> None:
+        clean = " ".join((text or "").split())
+        if not clean:
+            return
+        self._steering.put_nowait(clean)
+        lower = clean.lower()
+        is_correction = any(
+            k in lower
+            for k in ("wrong", "not that", "no,", "galat", "stop", "don't", "do not", "instead", "clicked the wrong")
+        )
+        if is_correction and self.attempt_log is not None:
+            entry = self.attempt_log.mark_last_feedback(clean)
+            if self.memory is not None and entry is not None:
+                try:
+                    asyncio.get_running_loop().create_task(
+                        self.memory.distill_outcome(
+                            app_id=entry.app_id,
+                            goal=self.active_goal or "",
+                            attempts=list(self.attempt_log.entries),
+                            succeeded=False,
+                            correction_text=clean,
+                            provider=getattr(self.agent, "_fast_vision_provider", lambda: None)(),
+                        )
+                    )
+                except Exception:
+                    pass
+
+    async def _set_ticker(self, app_label: str, step_desc: str) -> None:
+        prefix = app_label or "Airfall"
+        line = f"{prefix} › {step_desc}" if step_desc else prefix
+        try:
+            await self.s.label(line[:140])
+            await self.s.emit("live.activity", who="agent", active=True)
+        except Exception:
+            pass
+
+    def _planner_provider(self):
+        cfg = getattr(self.s, "cfg", None)
+        fast = getattr(self.agent, "_fast_vision_provider", lambda: None)()
+        if fast is not None:
+            return fast
+        if getattr(self.agent, "resolver", None) and getattr(self.agent.resolver, "grounder", None):
+            return getattr(self.agent.resolver.grounder, "provider", None)
+        if cfg is not None and getattr(cfg, "provider", ""):
+            try:
+                from ..providers import get_provider
+
+                return get_provider(cfg.provider, cfg)
+            except Exception:
+                pass
+        return None
+
+    async def run_goal(self, goal: str, *, max_steps: int = 20) -> dict[str, Any]:
+        clean_goal = " ".join((goal or "").split())
+        if not clean_goal:
+            return {"ok": False, "error": "execute_goal needs a non-empty goal"}
+        if blocked := self.agent._guide_refusal("execute_goal"):
+            return blocked
+
+        self.active_goal = clean_goal
+        self.running = True
+        cap = max(1, min(int(max_steps or 20), 25))
+        history: list[str] = []
+        last_app = "desktop"
+        planner = self._planner_provider()
+        if planner is None:
+            self.running = False
+            self.active_goal = None
+            return {"ok": False, "error": "no vision planner provider available for execute_goal"}
+
+        try:
+            for step in range(1, cap + 1):
+                # Drain any mid-flight steering from the user.
+                steering_notes: list[str] = []
+                while not self._steering.empty():
+                    steering_notes.append(self._steering.get_nowait())
+
+                await self._set_ticker(last_app.title(), "Reading screen...")
+                manifest = await self.grounder.fetch_manifest() if self.grounder is not None else None
+                app_id = (manifest or {}).get("process") or last_app or "desktop"
+                last_app = app_id.removesuffix(".exe") if app_id else "desktop"
+                title = (manifest or {}).get("title") or ""
+                manifest_id = (manifest or {}).get("manifest_id")
+
+                frame = self.s.ring.newest()
+                images: list[Frame] = []
+                if frame is not None:
+                    som_bytes = render_som_frame(frame.jpeg, manifest) if manifest else frame.jpeg
+                    images = [Frame(som_bytes, frame.width, frame.height, frame.t, seq=frame.seq)]
+
+                mem_text = self.memory.format_recall_prompt(last_app, clean_goal) if self.memory is not None else ""
+                block_text = self.attempt_log.format_constraints(last_app) if self.attempt_log is not None else ""
+                manifest_text = format_uia_manifest_text(manifest)
+
+                prompt = (
+                    f"GOAL: {clean_goal}\n"
+                    f"STEP: {step}/{cap} | ACTIVE APP: {app_id} ({title!r})\n"
+                    + (f"\n{mem_text}\n" if mem_text else "")
+                    + (f"\n{block_text}\n" if block_text else "")
+                    + ("\nMID-FLIGHT USER STEERING:\n" + "\n".join(f"- {s}" for s in steering_notes) + "\n" if steering_notes else "")
+                    + ("\nPREVIOUS STEPS:\n" + "\n".join(history[-8:]) + "\n" if history else "")
+                    + f"\n{manifest_text}\n\n"
+                    "Choose the single NEXT atomic action as strict JSON:\n"
+                    '- {"action":"open_app","name":"WhatsApp"}\n'
+                    '- {"action":"click_element","id":12,"intent":"Voice call","modifiers":[]}\n'
+                    '- {"action":"click_text","query":"Rahul","button":"left","occurrence":"last","modifiers":[]}\n'
+                    '- {"action":"type_into_element","id":3,"text":"Rahul","clear_first":true,"press_enter":true}\n'
+                    '- {"action":"click_zoom","x":500,"y":500,"target":"Voice call icon"}\n'
+                    '- {"action":"hotkey","keys":["ctrl","l"]}\n'
+                    '- {"action":"type_text","text":"...","press_enter":true,"expected_context":"Rahul"}\n'
+                    '- {"action":"scroll_to_target","goal":"..."}\n'
+                    '- {"action":"wait","ms":500}\n'
+                    '- {"action":"done","summary":"Started voice call with Rahul"}\n'
+                    '- {"action":"fail","reason":"why blocked"}\n'
+                    "Rules: Prefer `click_element` / `type_into_element` using UIA `[id]`, or `click_text` for visible lines/messages. "
+                    "Before typing/editing into a conversation, tab, or doc, verify the active window title and top header match the target! "
+                    "Match Indian/Hindi/Hinglish names phonetically against visible screen spelling (`Gurprit`=`Gurpreet`, `Harshvardan`=`Harshvardhan`). "
+                    "NEVER retry a hard-blocked element ID or coordinate."
+                )
+
+                raw_chunks: list[str] = []
+                async for tok in planner.stream(
+                    [
+                        Message("system", "You are Airfall's autonomous execution brain. Output ONLY one valid JSON action object."),
+                        Message("user", prompt),
+                    ],
+                    images=images,
+                    max_tokens=512,
+                ):
+                    raw_chunks.append(tok)
+                raw_reply = "".join(raw_chunks)
+                plan = _extract_json_obj(raw_reply)
+                if not plan:
+                    history.append(f"Step {step}: unparseable planner output")
+                    continue
+
+                act = str(plan.get("action") or "").strip().lower()
+                if act == "done":
+                    summary = str(plan.get("summary") or clean_goal)
+                    await self._set_ticker(last_app.title(), summary)
+                    if self.memory is not None and self.attempt_log is not None:
+                        await self.memory.distill_outcome(
+                            app_id=last_app,
+                            goal=clean_goal,
+                            attempts=list(self.attempt_log.entries),
+                            succeeded=True,
+                            provider=planner,
+                        )
+                    return {"ok": True, "done": True, "steps": step, "summary": summary, "history": history}
+
+                if act == "fail":
+                    reason = str(plan.get("reason") or "planner aborted")
+                    await self._set_ticker(last_app.title(), reason)
+                    return {"ok": False, "error": reason, "steps": step, "history": history}
+
+                # Local destructive / confirm-before-send check
+                intent_desc = str(plan.get("intent") or plan.get("target") or plan.get("text") or "").lower()
+                confirm_send = bool(
+                    self.memory
+                    and self.memory.get_pref("confirm_before_send", "0").strip().lower() in {"1", "true", "yes"}
+                )
+                needs_confirm = any(v in intent_desc for v in _DESTRUCTIVE_VERBS) or (
+                    confirm_send and any(v in intent_desc for v in _SEND_VERBS)
+                )
+                if needs_confirm and hasattr(self.s, "request"):
+                    cid = f"auto_{step}"
+                    approved = await self.s.request(
+                        cid,
+                        "confirm.request",
+                        30,
+                        confirm_id=cid,
+                        cmd_id="execute_goal",
+                        summary=f"Allow {act} ({intent_desc[:80]})?",
+                        countdown_s=30,
+                    )
+                    if approved is not True:
+                        return {"ok": False, "error": "cancelled by user confirmation", "steps": step, "history": history}
+
+                if act == "open_app":
+                    name = str(plan.get("name") or "")
+                    await self._set_ticker(last_app.title(), f"Focusing window...")
+                    res = await self.agent.tool_open_app(name=name)
+                    last_app = name or last_app
+                    history.append(f"Step {step}: open_app({name!r}) -> ok={res.get('ok')}")
+                    continue
+
+                if act == "click_element":
+                    eid = int(plan.get("id") or 0)
+                    intent = str(plan.get("intent") or f"#{eid}")
+                    mods = plan.get("modifiers") or []
+                    if self.attempt_log is not None and (blk := self.attempt_log.is_blocked(last_app, element_id=eid)):
+                        history.append(f"Step {step}: blocked {blk}")
+                        continue
+                    await self._set_ticker(last_app.title(), f"Clicking target...")
+                    res = await self.agent.tool_click_element(
+                        element_id=eid,
+                        manifest_id=manifest_id,
+                        intent=intent,
+                        modifiers=mods,
+                    )
+                    history.append(f"Step {step}: click_element(#{eid}, {intent!r}) -> {res.get('outcome', res.get('ok'))}")
+                    continue
+
+                if act == "click_text":
+                    q = str(plan.get("query") or "")
+                    btn = str(plan.get("button") or "left")
+                    occ = str(plan.get("occurrence") or "last")
+                    mods = plan.get("modifiers") or []
+                    await self._set_ticker(last_app.title(), f"Clicking target...")
+                    res = await self.agent.tool_click_text(query=q, button=btn, occurrence=occ, modifiers=mods)
+                    history.append(f"Step {step}: click_text({q!r}, button={btn}) -> ok={res.get('ok')}")
+                    continue
+
+                if act == "type_into_element":
+                    eid = int(plan.get("id") or 0)
+                    txt = str(plan.get("text") or "")
+                    clr = bool(plan.get("clear_first", False))
+                    ent = bool(plan.get("press_enter", False))
+                    await self._set_ticker(last_app.title(), f'Typing "{txt[:24]}"')
+                    res = await self.agent.tool_type_into_element(
+                        element_id=eid,
+                        text=txt,
+                        manifest_id=manifest_id,
+                        clear_first=clr,
+                        press_enter=ent,
+                    )
+                    if self.attempt_log is not None:
+                        self.attempt_log.record(
+                            app_id=last_app,
+                            window_title=title,
+                            action="type_into_element",
+                            element_id=eid,
+                            target_label=f"#{eid}",
+                            outcome="OK" if res.get("ok") else "ERROR",
+                        )
+                    history.append(f"Step {step}: type_into_element(#{eid}, {txt[:20]!r}) -> ok={res.get('ok')}")
+                    continue
+
+                if act == "click_zoom":
+                    tx = float(plan.get("x") or 500)
+                    ty = float(plan.get("y") or 500)
+                    t_desc = str(plan.get("target") or "target")
+                    await self._set_ticker(last_app.title(), f"Clicking {t_desc}")
+                    res = await self.agent._click_via_zoom(tx, ty, t_desc, app_id=last_app, pre_manifest=manifest)
+                    history.append(f"Step {step}: click_zoom({t_desc!r}) -> ok={res.get('ok')}")
+                    continue
+
+                if act == "hotkey":
+                    keys = plan.get("keys") or []
+                    await self._set_ticker(last_app.title(), "+".join(str(k) for k in keys))
+                    res = await self.agent.tool_hotkey(keys=keys)
+                    history.append(f"Step {step}: hotkey({keys}) -> ok={res.get('ok')}")
+                    continue
+
+                if act == "type_text":
+                    txt = str(plan.get("text") or "")
+                    ent = bool(plan.get("press_enter", False))
+                    exp_ctx = str(plan.get("expected_context") or "").strip()
+                    if exp_ctx:
+                        ok_ctx, ctx_detail = await self.agent.verify_active_context(exp_ctx)
+                        if not ok_ctx:
+                            history.append(f"Step {step}: context mismatch ({ctx_detail}); re-grounding before typing")
+                            continue
+                    await self._set_ticker(last_app.title(), f'Typing "{txt[:24]}"')
+                    res = await self.agent.tool_type_text(text=txt, press_enter=ent)
+                    history.append(f"Step {step}: type_text({txt[:20]!r}) -> ok={res.get('ok')}")
+                    continue
+
+                if act == "scroll_to_target":
+                    sgoal = str(plan.get("goal") or "")
+                    sdir = str(plan.get("direction") or "down")
+                    await self._set_ticker(last_app.title(), f"Scrolling to {sgoal[:24]}")
+                    res = await self.agent.tool_scroll_to_target(goal=sgoal, direction=sdir)
+                    history.append(f"Step {step}: scroll_to_target({sgoal!r}) -> found={res.get('found')}")
+                    continue
+
+                if act == "wait":
+                    ms = max(50, min(int(plan.get("ms") or 400), 3000))
+                    await asyncio.sleep(ms / 1000.0)
+                    history.append(f"Step {step}: wait {ms}ms")
+                    continue
+
+                history.append(f"Step {step}: unknown action {act!r}")
+
+            return {"ok": False, "error": f"reached max autonomous steps ({cap})", "steps": cap, "history": history}
+        finally:
+            self.running = False
+            self.active_goal = None

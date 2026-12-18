@@ -3,6 +3,8 @@ server that speaks /v1/chat/completions. OpenRouter subclasses this."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
+import json
 from typing import AsyncIterator, Sequence
 from urllib.parse import urlsplit
 
@@ -20,7 +22,13 @@ OLLAMA_PORT = 11434
 OLLAMA_THINK_OFF = {"reasoning_effort": "none", "think": False}
 
 
-def build_payload(model: str, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
+def build_payload(
+    model: str,
+    messages: list[Message],
+    images: Sequence[Frame],
+    max_tokens: int,
+    tools: Sequence[ToolSpec] = (),
+) -> dict:
     out: list[dict] = [{"role": m.role, "content": m.content} for m in messages]
     if images:
         if not out or out[-1]["role"] != "user":
@@ -30,7 +38,7 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
         if text:
             parts.append({"type": "text", "text": text})
         out[-1]["content"] = parts
-    return {
+    body: dict = {
         "model": model,
         "messages": out,
         "stream": True,
@@ -38,6 +46,9 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
         "temperature": 0.2,
         "stream_options": {"include_usage": True},
     }
+    if tools:
+        body["tools"] = [{"type": "function", "function": asdict(t)} for t in tools]
+    return body
 
 
 class OpenAICompatibleProvider:
@@ -75,8 +86,8 @@ class OpenAICompatibleProvider:
             h["authorization"] = f"Bearer {self._key}"
         return h
 
-    def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
-        p = build_payload(self.model, messages, images, max_tokens)
+    def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int, tools: Sequence[ToolSpec] = ()) -> dict:
+        p = build_payload(self.model, messages, images, max_tokens, tools=tools)
         if self.think_off:
             p.update(OLLAMA_THINK_OFF)
         elif self.reasoning_effort:
@@ -94,10 +105,15 @@ class OpenAICompatibleProvider:
         if not self.base_url:
             raise ProviderError(f"no base URL for {self.vendor}")
         self.timing = StreamTiming()
+        tool_buf: dict[int, dict[str, str]] = {}
+        try:
+            payload = self.payload(messages, images, max_tokens, tools=tools)
+        except TypeError:
+            payload = self.payload(messages, images, max_tokens)
         async for ev in sse_json(
             f"{self.base_url}/chat/completions",
             headers=self.headers(),
-            payload=self.payload(messages, images, max_tokens),
+            payload=payload,
             timing=self.timing,
             base_url=self.base_url,
         ):
@@ -106,14 +122,34 @@ class OpenAICompatibleProvider:
                 msg = err.get("message", "") if isinstance(err, dict) else str(err)
                 raise ProviderError(f"{self.vendor} error: {redact_provider_text(msg)[:200]}")
             for choice in ev.get("choices") or []:
-                text = (choice.get("delta") or {}).get("content")
+                delta = choice.get("delta") or {}
+                text = delta.get("content")
                 if text:
                     self.timing.mark_token()
                     yield text
+                for tc in delta.get("tool_calls") or []:
+                    idx = int(tc.get("index") or 0)
+                    slot = tool_buf.setdefault(idx, {"id": "", "name": "", "args": ""})
+                    if tc.get("id"):
+                        slot["id"] = str(tc["id"])
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        slot["name"] = str(fn["name"])
+                    if fn.get("arguments"):
+                        slot["args"] += str(fn["arguments"])
             usage = ev.get("usage")
             if usage:
                 self.timing.input_tokens = usage.get("prompt_tokens")
                 self.timing.output_tokens = usage.get("completion_tokens")
+        for idx in sorted(tool_buf):
+            slot = tool_buf[idx]
+            if slot["name"]:
+                try:
+                    args = json.loads(slot["args"] or "{}")
+                except ValueError:
+                    args = {}
+                self.timing.mark_token()
+                yield "\n" + json.dumps({"tool": slot["name"], "id": slot["id"], "args": args}) + "\n"
         self.timing.mark_done()
 
 

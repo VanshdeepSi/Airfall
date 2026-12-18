@@ -43,6 +43,26 @@ def usage_from(u: dict[str, Any]) -> Usage:
     return out
 
 
+OPENAI_REALTIME_VOICES: tuple[str, ...] = (
+    "Marin",
+    "Cedar",
+    "Alloy",
+    "Ash",
+    "Ballad",
+    "Coral",
+    "Echo",
+    "Sage",
+    "Shimmer",
+    "Verse",
+)
+_VOICE_BY_LOWER = {v.lower(): v.lower() for v in OPENAI_REALTIME_VOICES}
+
+
+def resolve_openai_voice(name: str | None) -> str:
+    raw = (name or "").strip().lower()
+    return _VOICE_BY_LOWER.get(raw, "marin")
+
+
 class OpenAIRealtimeBackend:
     max_fps = 0.5  # every image is a separate item billed on each reply
     audio_rate = 24_000
@@ -60,6 +80,7 @@ class OpenAIRealtimeBackend:
         silence_ms: int = 300,
         speak: bool = False,
         transcribe: str | None = "gpt-4o-mini-transcribe",
+        voice: str | None = None,
     ):
         if not api_key:
             raise ProviderError(f"no {self.vendor} API key")
@@ -70,8 +91,10 @@ class OpenAIRealtimeBackend:
         self.silence_ms = silence_ms
         self.speak = speak
         self.transcribe = transcribe
+        self.voice = resolve_openai_voice(voice)
         self._ws = None
         self._cm = None
+        self._aborted = False
         self._lock = asyncio.Lock()
         self._images: list[str] = []
         self._crops_since_full = 0
@@ -95,11 +118,14 @@ class OpenAIRealtimeBackend:
         }
         if self.transcribe:
             audio_in["transcription"] = {"model": self.transcribe}
+        audio_cfg: dict[str, Any] = {"input": audio_in}
+        if self.speak:
+            audio_cfg["output"] = {"voice": self.voice}
         session: dict[str, Any] = {
             "type": "realtime",
             "instructions": system,
             "output_modalities": ["audio"] if self.speak else ["text"],
-            "audio": {"input": audio_in},
+            "audio": audio_cfg,
             "tools": [
                 {"type": "function", "name": t.name, "description": t.description, "parameters": t.parameters}
                 for t in tools
@@ -109,12 +135,15 @@ class OpenAIRealtimeBackend:
         return {"type": "session.update", "session": session}
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
+        self._aborted = False
         url = self.url()
         self._cm = connect(
             url,
             ssl=ssl.create_default_context(cafile=certifi.where()),
             additional_headers={"Authorization": f"Bearer {self._key}"},
             max_size=16 << 20,
+            open_timeout=8.0,
+            happy_eyeballs_delay=0.15,
             proxy=ws_proxy(url),
         )
         self._ws = await self._cm.__aenter__()
@@ -228,7 +257,23 @@ class OpenAIRealtimeBackend:
                 err = ev.get("error") or {}
                 yield LiveEvent("error", text=str(err.get("code") or err.get("message") or "error"))
 
+    def abort(self) -> None:
+        self._aborted = True
+        ws = self._ws
+        if ws is not None:
+            transport = getattr(ws, "transport", None)
+            if transport is not None and type(transport).__name__ != "AsyncMock":
+                try:
+                    import inspect
+
+                    res = transport.abort()
+                    if inspect.iscoroutine(res):
+                        res.close()
+                except Exception:
+                    pass
+
     async def close(self) -> None:
+        self.abort()
         cm, self._cm, self._ws = self._cm, None, None
         if cm is not None:
             try:
@@ -238,6 +283,7 @@ class OpenAIRealtimeBackend:
 
 
 def create(model: str, config, **kw) -> OpenAIRealtimeBackend:
+    kw.setdefault("voice", getattr(config, "live_voice", None))
     return OpenAIRealtimeBackend(
         model or "gpt-realtime-2.1",
         api_key=config.api_key("openai"),

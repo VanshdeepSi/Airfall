@@ -22,7 +22,7 @@ use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
-    /// `client` in session.create, e.g. "freefall-windows/0.1".
+    /// `client` in session.create, e.g. "airfall-windows/1.0".
     pub client_name: String,
     pub mode: Mode,
     pub scope: CaptureScope,
@@ -31,6 +31,11 @@ pub struct ClientConfig {
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
+    pub capabilities: Vec<String>,
+    pub confirmations: Option<bool>,
+    pub app_notes: Option<bool>,
+    pub owner_nonce: Option<String>,
+    pub owner_proof: Option<String>,
 }
 
 impl ClientConfig {
@@ -42,6 +47,11 @@ impl ClientConfig {
             drive_consent: false,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
+            capabilities: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
+            confirmations: None,
+            app_notes: None,
+            owner_nonce: None,
+            owner_proof: None,
         }
     }
 }
@@ -82,6 +92,12 @@ pub struct Client<T: Transport> {
     pub said: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
+    /// Decoded brain events for GUI subscribers.
+    pub events: VecDeque<BrainEvent>,
+    /// Incoming agent voice PCM16 24 kHz mono chunks.
+    pub voice_out: VecDeque<Vec<u8>>,
+    /// Parsed overlay draw commands with frame mapping when available.
+    pub draw_lines: VecDeque<(WireCommand, Option<Mapping>)>,
 }
 
 impl<T: Transport> Client<T> {
@@ -110,6 +126,9 @@ impl<T: Transport> Client<T> {
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
+            events: VecDeque::new(),
+            voice_out: VecDeque::new(),
+            draw_lines: VecDeque::new(),
         }
     }
 
@@ -141,9 +160,12 @@ impl<T: Transport> Client<T> {
             CaptureScope::Private { name, .. } => Some(name.clone()),
             CaptureScope::FullScreen { .. } => None,
         };
-        let mut capabilities = vec![CAPABILITIES[0].to_string()];
-        if target_app.is_some() {
+        let mut capabilities = self.cfg.capabilities.clone();
+        if target_app.is_some() && !capabilities.iter().any(|c| c == CAPABILITIES[1]) {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if target_app.is_none() {
+            capabilities.retain(|c| c != CAPABILITIES[1]);
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -166,7 +188,11 @@ impl<T: Transport> Client<T> {
             target_app,
             capabilities,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            confirmations: self.cfg.confirmations,
             platform: self.cfg.platform.clone(),
+            app_notes: self.cfg.app_notes,
+            owner_nonce: self.cfg.owner_nonce.clone(),
+            owner_proof: self.cfg.owner_proof.clone(),
         };
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;
@@ -180,6 +206,121 @@ impl<T: Transport> Client<T> {
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    pub fn send_audio_in(&mut self, pcm16: &[u8]) -> Result<(), String> {
+        self.seq += 1;
+        let seq = self.seq;
+        self.t
+            .send_binary(media::encode(MediaKind::AudioIn, self.now(), seq, pcm16))
+    }
+
+    pub fn send_audio_end(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
+    }
+
+    pub fn send_live_start(&mut self, provider: Option<String>, speak: Option<bool>) -> Result<(), String> {
+        let mut data = serde_json::Map::new();
+        if let Some(p) = provider {
+            data.insert("provider".into(), json!(p));
+        }
+        if let Some(s) = speak {
+            data.insert("speak".into(), json!(s));
+        }
+        self.send(ev::LIVE_START, &Value::Object(data))
+    }
+
+    pub fn send_live_stop(&mut self) -> Result<(), String> {
+        self.send(ev::LIVE_STOP, &json!({}))
+    }
+
+    pub fn send_confirm_reply(&mut self, confirm_id: &str, approved: bool) -> Result<(), String> {
+        self.send(
+            ev::CONFIRM_REPLY,
+            &ConfirmReply {
+                confirm_id: confirm_id.to_string(),
+                approved,
+            },
+        )
+    }
+
+    pub fn send_task_dismiss(&mut self, task_id: u64) -> Result<(), String> {
+        self.send(ev::TASK_DISMISS, &json!({ "task_id": task_id }))
+    }
+
+    pub fn send_task_finish(&mut self, task_id: u64) -> Result<(), String> {
+        self.send(ev::TASK_FINISH, &json!({ "task_id": task_id }))
+    }
+
+    pub fn send_user_stop(&mut self) -> Result<(), String> {
+        let released = self.release_input();
+        self.wake = None;
+        let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();
+        let nack = InputNack {
+            scope: NackScope::UserInput,
+            cmd_ids,
+            released,
+        };
+        self.send(ev::INPUT_NACK, &nack)
+    }
+
+    /// Update execution mode locally without dropping the active WebSocket/live session.
+    pub fn set_mode_local(&mut self, mode: Mode, drive_consent: bool) {
+        self.cfg.mode = mode;
+        self.cfg.drive_consent = drive_consent;
+        self.stopped = false;
+    }
+
+    /// Immediately release held inputs and drain queued commands without killing the transport.
+    pub fn abort_queued(&mut self) -> Vec<String> {
+        let released = self.release_input();
+        self.wake = None;
+        self.stopped = false;
+        self.arbiter.kill.reset();
+        let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();
+        if !cmd_ids.is_empty() || !released.is_empty() {
+            let nack = InputNack {
+                scope: NackScope::UserInput,
+                cmd_ids,
+                released: released.clone(),
+            };
+            let _ = self.send(ev::INPUT_NACK, &nack);
+        }
+        released
+    }
+
+    pub fn send_draw_event(&mut self, kind: &str, by: Option<&str>) -> Result<(), String> {
+        let mut data = serde_json::Map::new();
+        data.insert("kind".into(), json!(kind));
+        let normalized_by = match by {
+            Some("client") => "client",
+            Some(_) => "user",
+            None => "user",
+        };
+        data.insert("by".into(), json!(normalized_by));
+        self.send(ev::DRAW_EVENT, &Value::Object(data))
+    }
+
+    pub fn drain_events(&mut self) -> Vec<BrainEvent> {
+        self.events.drain(..).collect()
+    }
+
+    pub fn drain_voice_out(&mut self) -> Vec<Vec<u8>> {
+        self.voice_out.drain(..).collect()
+    }
+
+    pub fn drain_draw_lines(&mut self) -> Vec<(WireCommand, Option<Mapping>)> {
+        self.draw_lines.drain(..).collect()
+    }
+
+    pub fn latest_mapping(&self) -> Option<Mapping> {
+        self.frames.back().map(|(_, m)| *m)
+    }
+
+    pub fn resolve_element_rect(&self, table: &str, n: u32) -> Option<[i64; 4]> {
+        let (_, els) = self.tables.iter().find(|(t, _)| t == table)?;
+        let el = els.iter().find(|e| e.n == Some(n))?;
+        Some([el.x, el.y, el.w, el.h])
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
@@ -291,12 +432,20 @@ impl<T: Transport> Client<T> {
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
-            Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            Some(Incoming::Binary(bytes)) => {
+                if let Ok((MediaKind::VoiceOut, _, _, payload)) = media::decode(&bytes)
+                    && !payload.is_empty()
+                {
+                    self.voice_out.push_back(payload.to_vec());
+                }
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err("brain closed the session".into()),
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text)?;
         self.handle(&event)?;
+        self.events.push_back(event.clone());
         Ok(Some(event))
     }
 
@@ -320,22 +469,30 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
-                self.log.push(format!("confirm {:?}: {}", approved, r.summary));
-                self.send(
-                    ev::CONFIRM_REPLY,
-                    &ConfirmReply {
-                        confirm_id: r.confirm_id.clone(),
-                        approved,
-                    },
-                )?;
+                if self.cfg.confirm != ConfirmPolicy::Deferred || self.stopped {
+                    let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                    self.log.push(format!("confirm {:?}: {}", approved, r.summary));
+                    self.send(
+                        ev::CONFIRM_REPLY,
+                        &ConfirmReply {
+                            confirm_id: r.confirm_id.clone(),
+                            approved,
+                        },
+                    )?;
+                } else {
+                    self.log.push(format!("confirm deferred: {}", r.summary));
+                }
             }
             BrainEvent::AxQuery(q) => {
-                // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
-                    (Some(target), Some(m)) => {
+                // Bound target: strictly that app's tree. FullScreen: active window + taskbar + open windows.
+                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m), &self.cfg.scope) {
+                    (Some(target), Some(m), _) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
+                    }
+                    (None, Some(m), CaptureScope::FullScreen { .. }) => {
+                        let tree = self.b.ax.desktop_tree(m.region, m.frame)?;
+                        (privacy::desktop_elements(&tree, m.frame).0, Some(m.frame))
                     }
                     _ => (Vec::new(), None),
                 };
@@ -353,7 +510,15 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
-            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
+            BrainEvent::SafetyStarted(_)
+            | BrainEvent::SafetyFinished(_)
+            | BrainEvent::InkDraw(_)
+            | BrainEvent::TaskUpdated(_)
+            | BrainEvent::ClockReport(_)
+            | BrainEvent::LiveState(_)
+            | BrainEvent::LiveTranscript(_)
+            | BrainEvent::LiveActivity(_)
+            | BrainEvent::Other(_) => {}
         }
         Ok(())
     }
@@ -418,6 +583,14 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if matches!(line, Line::Draw { .. }) {
+            let seq = c.frame_seq.or(c.seq);
+            let mapping = seq
+                .and_then(|s| self.frames.iter().find(|(fs, _)| *fs == s).map(|(_, m)| *m))
+                .or_else(|| self.frames.back().map(|(_, m)| *m));
+            self.draw_lines.push_back((c.clone(), mapping));
+            return Ok(json!({ "via": "overlay" }));
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
@@ -436,6 +609,9 @@ impl<T: Transport> Client<T> {
         }
         if let Line::Open { target } = &line {
             return self.open(target);
+        }
+        if let Line::FocusWindow { query } = &line {
+            return self.focus_window(query);
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let mapping = self
@@ -515,7 +691,7 @@ impl<T: Transport> Client<T> {
     /// `open "name"`: no input events. A session with a target app opens only
     /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
     /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    fn open(&mut self, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
         if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
             && app(name) != app(target)
@@ -525,7 +701,22 @@ impl<T: Transport> Client<T> {
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
+        let via = self.b.input.open(name, self.cfg.mode)?;
+        Ok(json!({ "via": via, "opened_app": name }))
+    }
+
+    fn focus_window(&mut self, query: &str) -> Result<Value, String> {
+        let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
+        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
+            && app(query) != app(target)
+        {
+            return Err("off_target_app".into());
+        }
+        if self.cfg.mode == Mode::DryRun {
+            return Ok(json!({ "via": "dry-run", "planned": ["focus"] }));
+        }
+        let via = self.b.input.focus_window(query, self.cfg.mode)?;
+        Ok(json!({ "via": via, "focused": query }))
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {

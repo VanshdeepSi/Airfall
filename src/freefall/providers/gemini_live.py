@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import socket
 import ssl
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Mapping, Sequence
@@ -22,13 +24,52 @@ from urllib.parse import urlparse
 
 import certifi
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from ..config import ws_proxy
 from ..redact import redact
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .gemini import format_gemini_billing_error
 
 DEFAULT_MODEL = "gemini-4-live"
+VALID_TOOL_SCHEDULING = ("INTERRUPT", "WHEN_IDLE", "SILENT")
+GEMINI_LIVE_VOICES: dict[str, str] = {
+    "Puck": "Crisp & energetic",
+    "Charon": "Deep & steady",
+    "Kore": "Clear & bright",
+    "Fenrir": "Warm & resonant",
+    "Aoede": "Calm & airy",
+    "Leda": "Composed & smooth",
+    "Orus": "Grounded & firm",
+    "Zephyr": "Light & quick",
+}
+
+
+def resolve_voice_name(voice: str | None) -> str:
+    raw = (voice or "").strip()
+    if not raw:
+        return "Kore"
+    low = raw.lower()
+    for name in GEMINI_LIVE_VOICES:
+        if name.lower() == low or name.lower() in low:
+            return name
+    if any(k in low for k in ("deep", "deeper", "low", "baritone", "bass")):
+        return "Charon"
+    if any(k in low for k in ("warm", "resonant", "rich")):
+        return "Fenrir"
+    if any(k in low for k in ("calm", "soft", "airy", "gentle", "soothing")):
+        return "Aoede"
+    if any(k in low for k in ("crisp", "energetic", "upbeat", "fast")):
+        return "Puck"
+    if any(k in low for k in ("smooth", "composed", "professional")):
+        return "Leda"
+    if any(k in low for k in ("firm", "grounded", "authoritative")):
+        return "Orus"
+    if any(k in low for k in ("light", "quick", "bright")):
+        return "Zephyr"
+    return "Kore"
+
+
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_AUDIO_SAMPLE_RATE = 16_000
 MAX_VIDEO_FPS = 1.0
@@ -64,6 +105,7 @@ class LiveSessionConfig:
     response_modalities: tuple[str, ...] = ("AUDIO",)
     output_audio_transcription: bool = True
     input_audio_transcription: bool = False
+    input_language_codes: tuple[str, ...] = ()
     audio_sample_rate: int = DEFAULT_AUDIO_SAMPLE_RATE
     max_fps: float = MAX_VIDEO_FPS
     # Context window compression keeps audio+video sessions running past 2 min.
@@ -79,7 +121,9 @@ class LiveSessionConfig:
     prefix_padding_ms: int | None = None
     turn_coverage: str | None = None
     media_resolution: str | None = None
+    voice_name: str | None = None
     thinking_level: str | None = None
+    non_blocking_tools: bool | None = None
     proactive_video: bool = False
     max_reconnects: int = 3
     recv_timeout_s: float = DEFAULT_RECV_TIMEOUT_S
@@ -107,6 +151,14 @@ def build_setup_message(
         gen_cfg["maxOutputTokens"] = max_tokens
     if cfg.media_resolution:
         gen_cfg["mediaResolution"] = cfg.media_resolution
+    if cfg.voice_name:
+        gen_cfg["speechConfig"] = {
+            "voiceConfig": {
+                "prebuiltVoiceConfig": {
+                    "voiceName": resolve_voice_name(cfg.voice_name),
+                }
+            }
+        }
     if cfg.thinking_level:
         gen_cfg["thinkingConfig"] = {"thinkingLevel": cfg.thinking_level}
 
@@ -117,8 +169,12 @@ def build_setup_message(
     if system_instruction:
         setup["systemInstruction"] = {"parts": [{"text": system_instruction}]}
     if tools:
-        # Deeper thinking on gemini-4-live (LOW/MEDIUM/HIGH) requires NON_BLOCKING declarations.
-        non_blocking = bool(cfg.thinking_level and cfg.thinking_level.strip().upper() in {"LOW", "MEDIUM", "HIGH"})
+        # Gemini 4 Live async function calling uses NON_BLOCKING declarations so audio + video
+        # never stall while OS/overlay tools run (and deeper thinking requires NON_BLOCKING).
+        if cfg.non_blocking_tools is not None:
+            non_blocking = cfg.non_blocking_tools
+        else:
+            non_blocking = bool(cfg.thinking_level and cfg.thinking_level.strip().upper() in {"LOW", "MEDIUM", "HIGH"})
         setup["tools"] = [
             {
                 "functionDeclarations": [
@@ -135,7 +191,10 @@ def build_setup_message(
     if cfg.output_audio_transcription:
         setup["outputAudioTranscription"] = {}
     if cfg.input_audio_transcription:
-        setup["inputAudioTranscription"] = {}
+        in_tx: dict[str, Any] = {}
+        if cfg.input_language_codes:
+            in_tx["languageCodes"] = list(cfg.input_language_codes)
+        setup["inputAudioTranscription"] = in_tx
 
     # Realtime input & barge-in configuration.
     rt_cfg: dict[str, Any] = {"activityHandling": cfg.activity_handling}
@@ -198,6 +257,47 @@ class LiveSessionState:
         return self.resumption_handle
 
 
+_WARMED_SSL_CTX: ssl.SSLContext | None = None
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    global _WARMED_SSL_CTX
+    if _WARMED_SSL_CTX is None:
+        _WARMED_SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+    return _WARMED_SSL_CTX
+
+
+async def prewarm_live_dns(base_url: str = DEFAULT_BASE_URL) -> None:
+    """Warm DNS resolution and TLS CA context asynchronously on brain startup."""
+    try:
+        parsed = urlparse(build_ws_url(base_url))
+        host = parsed.hostname or "generativelanguage.googleapis.com"
+        port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+        loop = asyncio.get_running_loop()
+        await asyncio.gather(
+            loop.getaddrinfo(host, port, type=socket.SOCK_STREAM),
+            asyncio.to_thread(_get_ssl_context),
+            return_exceptions=True,
+        )
+    except Exception:
+        pass
+
+
+def _friendly_ws_error(exc: BaseException, model: str, api_key: str) -> ProviderError:
+    raw = redact(f"{type(exc).__name__}: {exc}", (api_key,))
+    low = raw.lower()
+    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+    if status_code in (401, 403) or "api_key" in low or "api key not valid" in low or "unauthenticated" in low:
+        return ProviderError("Invalid API key — check Google AI Studio and save a valid key.")
+    if "1008" in low or "policy" in low:
+        return ProviderError(f"Gemini Live rejected the session (1008: check API key or model '{model}').")
+    if "timeout" in low or isinstance(exc, TimeoutError):
+        return ProviderError("Gemini Live connection timed out (8s) — check internet connection or retry.")
+    if "getaddrinfo" in low or "gaierror" in low or "name resolution" in low:
+        return ProviderError("Cannot reach Gemini Live server (DNS failed) — check your internet connection.")
+    return ProviderError(format_gemini_billing_error(raw[:240], model))
+
+
 class GeminiLiveSession:
     """Managed persistent Gemini Live WebSocket session with 1 fps cap,
     barge-in cancel, context compression, and automatic session resumption.
@@ -249,16 +349,61 @@ class GeminiLiveSession:
 
     async def connect(self, timing: StreamTiming | None = None) -> None:
         """Open the WebSocket, send `setup`, and wait for `setupComplete`."""
-        self._closed = False
-        url = build_ws_url(self.base_url)
-        ssl_ctx = ssl.create_default_context(cafile=certifi.where()) if url.startswith("wss://") else None
-        self._ws_cm = connect(
-            url,
-            ssl=ssl_ctx,
-            additional_headers={"x-goog-api-key": self._key},
-            proxy=ws_proxy(url),
+        try:
+            await self._connect_once(timing=timing)
+        except ProviderError as exc:
+            msg = str(exc).lower()
+            if self.config.input_language_codes and ("1007" in msg or "invalid_argument" in msg or "language" in msg):
+                from dataclasses import replace
+
+                self.config = replace(self.config, input_language_codes=())
+                await self._connect_once(timing=timing)
+                return
+            raise
+
+    async def _open_ws(self, url: str, ssl_ctx: ssl.SSLContext | None, proxy: Any) -> Any:
+        base_kwargs: dict[str, Any] = {
+            "ssl": ssl_ctx,
+            "additional_headers": {"x-goog-api-key": self._key},
+            "proxy": proxy,
+        }
+        host = (urlparse(url).hostname or "").strip("[]").lower()
+        can_happy = (
+            proxy is None
+            and host not in ("127.0.0.1", "::1", "localhost", "")
+            and not host.endswith(".invalid")
         )
-        self._ws = await self._ws_cm.__aenter__()
+        try:
+            if can_happy:
+                cm = connect(url, open_timeout=3.5, happy_eyeballs_delay=0.15, **base_kwargs)
+            else:
+                cm = connect(url, open_timeout=8, **base_kwargs)
+        except TypeError:
+            cm = connect(url, **base_kwargs)
+        try:
+            ws = await cm.__aenter__()
+            return cm, ws
+        except TimeoutError as exc:
+            # Dual-stack IPv6 stall fallback on Windows: retry explicitly over AF_INET.
+            if can_happy:
+                print("[gemini-live] primary connect timed out, retrying IPv4...", file=sys.stderr, flush=True)
+                try:
+                    cm4 = connect(url, open_timeout=4.5, family=socket.AF_INET, **base_kwargs)
+                    ws4 = await cm4.__aenter__()
+                    return cm4, ws4
+                except (TimeoutError, InvalidStatus, socket.gaierror) as exc4:
+                    raise _friendly_ws_error(exc4, self.model, self._key) from exc4
+            raise _friendly_ws_error(exc, self.model, self._key) from exc
+        except (InvalidStatus, socket.gaierror) as exc:
+            raise _friendly_ws_error(exc, self.model, self._key) from exc
+
+    async def _connect_once(self, timing: StreamTiming | None = None) -> None:
+        self._closed = False
+        self._audio_chunks_sent = 0
+        url = build_ws_url(self.base_url)
+        print(f"[gemini-live] connecting url={url} model={self.model} voice={self.config.voice_name}", file=sys.stderr, flush=True)
+        ssl_ctx = await asyncio.to_thread(_get_ssl_context) if url.startswith("wss://") else None
+        self._ws_cm, self._ws = await self._open_ws(url, ssl_ctx, ws_proxy(url))
         try:
             if timing is not None:
                 timing.mark_headers()
@@ -283,10 +428,16 @@ class GeminiLiveSession:
         code = close.code if close is not None else 1006
         reason = redact((close.reason or "").strip(), (self._key,)) if close is not None else ""
         detail = f"code={code}, reason={reason}" if reason else f"code={code}"
-        return ProviderError(f"Gemini Live WebSocket closed ({detail})")
+        print(f"[gemini-live] WebSocket closed ({detail}) model={self.model}", file=sys.stderr, flush=True)
+        low = reason.lower()
+        if "api key" in low or "unauthenticated" in low or "permission_denied" in low:
+            return ProviderError("Invalid API key — check Google AI Studio and save a valid key.")
+        msg = format_gemini_billing_error(f"Gemini Live WebSocket closed ({detail})", self.model)
+        return ProviderError(msg)
 
     async def _await_setup_complete(self) -> None:
-        deadline = self._clock() + self.config.recv_timeout_s
+        setup_timeout_s = min(float(self.config.recv_timeout_s), 8.0)
+        deadline = self._clock() + setup_timeout_s
         while True:
             remaining = deadline - self._clock()
             if remaining <= 0:
@@ -304,18 +455,36 @@ class GeminiLiveSession:
             self._handle_control_fields(msg)
             if "error" in msg:
                 status = msg["error"].get("status") or msg["error"].get("code") or "unknown"
+                print(f"[gemini-live] setup error: {status}", file=sys.stderr, flush=True)
                 raise ProviderError(f"Gemini Live setup error: {redact(str(status), (self._key,))}")
             if "setupComplete" in msg or "setup_complete" in msg:
+                print(f"[gemini-live] setupComplete received (model={self.model})", file=sys.stderr, flush=True)
                 return
 
-    async def close(self) -> None:
+    def abort(self) -> None:
+        """Immediate synchronous out-of-band socket abort for <50ms Stop."""
         self._closed = True
+        ws = self._ws
+        self._ws = None
+        if ws is not None:
+            tr = getattr(ws, "transport", None)
+            abort_fn = getattr(tr, "abort", None)
+            if callable(abort_fn) and not asyncio.iscoroutinefunction(abort_fn):
+                try:
+                    res = abort_fn()
+                    if asyncio.iscoroutine(res):
+                        res.close()
+                except Exception:
+                    pass
+
+    async def close(self) -> None:
+        self.abort()
         cm = self._ws_cm
         self._ws_cm = None
-        self._ws = None
         if cm is not None:
             try:
-                await cm.__aexit__(None, None, None)
+                async with asyncio.timeout(0.08):
+                    await cm.__aexit__(None, None, None)
             except Exception:
                 pass
 
@@ -334,30 +503,58 @@ class GeminiLiveSession:
         return True
 
     async def _send_json(self, payload: dict[str, Any]) -> None:
+        if self._closed:
+            raise ProviderError("Gemini Live WebSocket closed")
         if self._ws is None and not self._closed:
-            # A socket rotation (goAway or drop) is in progress: wait for it.
-            for _ in range(50):
-                await asyncio.sleep(0.1)
+            # A socket rotation (goAway or drop) is in progress: brief bounded wait.
+            for _ in range(10):
+                await asyncio.sleep(0.05)
                 if self._ws is not None or self._closed:
                     break
-        if self._ws is None:
+        if self._ws is None or self._closed:
             raise ProviderError("Gemini Live WebSocket is not connected")
         async with self._send_lock:
-            await self._ws.send(json.dumps(payload))
+            ws = self._ws
+            if ws is None or self._closed:
+                raise ProviderError("Gemini Live WebSocket is closed")
+            await ws.send(json.dumps(payload))
         self.last_send_at = self._clock()
 
-    async def send_tool_response(self, responses: Sequence[Mapping[str, Any]]) -> None:
-        """Answer `toolCall.functionCalls` (each: id, name, response)."""
-        await self._send_json({"toolResponse": {"functionResponses": [dict(r) for r in responses]}})
+    async def send_tool_response(
+        self,
+        responses: Sequence[Mapping[str, Any]],
+        *,
+        scheduling: str | None = None,
+    ) -> None:
+        """Answer `toolCall.functionCalls` (each: id, name, response, optional scheduling)."""
+        sched = scheduling.strip().upper() if scheduling else None
+        if sched and sched not in VALID_TOOL_SCHEDULING:
+            raise ValueError(f"invalid Gemini Live scheduling {scheduling!r}")
+        payload_responses: list[dict[str, Any]] = []
+        for r in responses:
+            item = dict(r)
+            if sched and "scheduling" not in item:
+                item["scheduling"] = sched
+            elif "scheduling" in item and isinstance(item["scheduling"], str):
+                item_sched = item["scheduling"].strip().upper()
+                if item_sched not in VALID_TOOL_SCHEDULING:
+                    raise ValueError(f"invalid Gemini Live scheduling {item['scheduling']!r}")
+                item["scheduling"] = item_sched
+            payload_responses.append(item)
+        await self._send_json({"toolResponse": {"functionResponses": payload_responses}})
 
     async def recv_message(self) -> dict[str, Any]:
-        """Next server message for an always-on session (no turn boundaries).
+        """Next server message for an always-on session (non-blocking 50ms tick cancellation).
 
         Reconnects with the saved resumption handle when the socket drops, and
         rotates proactively after `goAway` so the 10-minute socket cap never
         ends the session.
         """
+        started = self._clock()
+        timeout_s = float(getattr(self.config, "recv_timeout_s", 0.0) or 0.0)
         while True:
+            if self._closed:
+                raise ProviderError("Gemini Live WebSocket closed")
             if self.state.go_away_received and self.state.valid_handle(self._clock()):
                 if not await self._rotate():
                     raise ProviderError("Gemini Live WebSocket rotation failed")
@@ -365,9 +562,17 @@ class GeminiLiveSession:
             if ws is None:
                 raise ProviderError("Gemini Live WebSocket is not connected")
             try:
-                raw = await ws.recv()
+                async with asyncio.timeout(0.05):
+                    raw = await ws.recv()
+            except TimeoutError:
+                if self._closed:
+                    raise ProviderError("Gemini Live WebSocket closed") from None
+                if timeout_s > 0 and (self._clock() - started) >= timeout_s:
+                    raise ProviderError("Gemini Live WebSocket receive timed out") from None
+                continue
             except ConnectionClosed as exc:
                 if not self._closed and self.state.valid_handle(self._clock()) and await self._rotate():
+                    started = self._clock()
                     continue
                 raise self._ws_closed_error(exc) from exc
             msg = _decode_ws_message(raw)
@@ -398,6 +603,17 @@ class GeminiLiveSession:
             return
         rate = sample_rate or self.config.audio_sample_rate
         self.state.audio_bytes_sent += len(pcm_chunk)
+        self._audio_chunks_sent = getattr(self, "_audio_chunks_sent", 0) + 1
+        if self._audio_chunks_sent == 1 or self._audio_chunks_sent % 50 == 0:
+            import array, math
+            arr = array.array("h")
+            arr.frombytes(pcm_chunk[: len(pcm_chunk) // 2 * 2])
+            rms = (math.sqrt(sum(x * x for x in arr) / len(arr)) / 32768.0) if arr else 0.0
+            print(
+                f"[gemini-live] audio_chunks_sent={self._audio_chunks_sent} rate={rate}Hz total_bytes={self.state.audio_bytes_sent} rms={rms:.4f}",
+                file=sys.stderr,
+                flush=True,
+            )
         await self._send_json(
             {
                 "realtimeInput": {

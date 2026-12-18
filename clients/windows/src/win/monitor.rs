@@ -3,15 +3,16 @@
 //! goes to the session through a channel, via [`crate::hooks`]. Esc twice
 //! stops everything; other user input while the agent works takes over.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use freefall_client_core::safety::UserEvent;
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PostThreadMessageW,
     SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_QUIT,
@@ -20,9 +21,22 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::hooks::{self, Pumped};
 
 static SINK: OnceLock<Mutex<Option<Sender<UserEvent>>>> = OnceLock::new();
+static PTT_SINK: OnceLock<Mutex<Option<Sender<PttEvent>>>> = OnceLock::new();
+static ABORT_CB: OnceLock<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> = OnceLock::new();
+static LAST_ESC_MS: AtomicU64 = AtomicU64::new(0);
+static PTT_ENABLED: AtomicBool = AtomicBool::new(false);
+static PTT_ACTIVE: AtomicBool = AtomicBool::new(false);
+static PTT_VK: AtomicU32 = AtomicU32::new(0x20); // VK_SPACE
+static PTT_MODS: AtomicU32 = AtomicU32::new(1); // bit0=Ctrl, bit1=Alt, bit2=Shift
 /// Set when GetMessageW fails on the hook thread (the hooks are gone).
 static LOST: AtomicBool = AtomicBool::new(false);
 static CLOCK: OnceLock<Instant> = OnceLock::new();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PttEvent {
+    Down,
+    Up,
+}
 
 fn now() -> f64 {
     CLOCK.get_or_init(Instant::now).elapsed().as_secs_f64()
@@ -61,6 +75,49 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        let msg = wparam.0 as u32;
+        let is_down = matches!(msg, hooks::WM_KEYDOWN | hooks::WM_SYSKEYDOWN);
+        if is_down && k.vkCode == 0x1B && k.dwExtraInfo != crate::keys::EXTRA_INFO {
+            let now_ms = CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64;
+            let prev_ms = LAST_ESC_MS.swap(now_ms, Ordering::SeqCst);
+            if prev_ms > 0 && now_ms.saturating_sub(prev_ms) <= 450 {
+                LAST_ESC_MS.store(0, Ordering::SeqCst);
+                if let Some(lock) = ABORT_CB.get()
+                    && let Ok(g) = lock.try_lock()
+                    && let Some(cb) = g.as_ref().cloned()
+                {
+                    cb();
+                }
+            }
+        }
+        if PTT_ENABLED.load(Ordering::Relaxed)
+            && k.dwExtraInfo != crate::keys::EXTRA_INFO
+            && k.vkCode == PTT_VK.load(Ordering::Relaxed)
+        {
+            let is_up = matches!(msg, hooks::WM_KEYUP | hooks::WM_SYSKEYUP);
+            let want_mods = PTT_MODS.load(Ordering::Relaxed);
+            let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } < 0;
+            let alt = unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } < 0;
+            let shift = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
+            let mods_ok = ((want_mods & 1 == 0) || ctrl)
+                && ((want_mods & 2 == 0) || alt)
+                && ((want_mods & 4 == 0) || shift);
+            if is_down && mods_ok && !PTT_ACTIVE.swap(true, Ordering::SeqCst) {
+                if let Some(s) = PTT_SINK.get()
+                    && let Ok(g) = s.lock()
+                    && let Some(tx) = g.as_ref()
+                {
+                    let _ = tx.send(PttEvent::Down);
+                }
+            } else if is_up && PTT_ACTIVE.swap(false, Ordering::SeqCst) {
+                if let Some(s) = PTT_SINK.get()
+                    && let Ok(g) = s.lock()
+                    && let Some(tx) = g.as_ref()
+                {
+                    let _ = tx.send(PttEvent::Up);
+                }
+            }
+        }
         forward(hooks::keyboard(wparam.0 as u32, k.vkCode, k.dwExtraInfo, now()));
     }
     // SAFETY: always pass the event on; the monitor never swallows input.
@@ -79,6 +136,7 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
 
 pub struct Monitor {
     rx: Receiver<UserEvent>,
+    ptt_rx: Receiver<PttEvent>,
     thread: u32,
 }
 
@@ -86,12 +144,16 @@ impl Monitor {
     /// Install both hooks. One monitor per process.
     pub fn start() -> Result<Monitor, String> {
         let (tx, rx) = channel();
+        let (ptt_tx, ptt_rx) = channel();
         let sink = SINK.get_or_init(|| Mutex::new(None));
         *sink.lock().map_err(|_| "monitor: poisoned")? = Some(tx);
+        let ptt_sink = PTT_SINK.get_or_init(|| Mutex::new(None));
+        *ptt_sink.lock().map_err(|_| "monitor: ptt poisoned")? = Some(ptt_tx);
+        PTT_ACTIVE.store(false, Ordering::SeqCst);
         now();
         let (ready_tx, ready_rx) = channel::<Result<u32, String>>();
         std::thread::Builder::new()
-            .name("freefall-input-monitor".into())
+            .name("airfall-input-monitor".into())
             .spawn(move || {
                 // SAFETY: hooks are installed and removed on this thread, which
                 // runs the message loop they need.
@@ -136,7 +198,28 @@ impl Monitor {
         let thread = ready_rx
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| "monitor: hook thread did not start")??;
-        Ok(Monitor { rx, thread })
+        Ok(Monitor { rx, ptt_rx, thread })
+    }
+
+    pub fn register_abort_callback(cb: Arc<dyn Fn() + Send + Sync>) {
+        let lock = ABORT_CB.get_or_init(|| Mutex::new(None));
+        if let Ok(mut g) = lock.lock() {
+            *g = Some(cb);
+        }
+    }
+
+    pub fn configure_ptt(&self, enabled: bool, vk: u32, ctrl: bool, alt: bool, shift: bool) {
+        let mods = (ctrl as u32) | ((alt as u32) << 1) | ((shift as u32) << 2);
+        PTT_VK.store(vk, Ordering::SeqCst);
+        PTT_MODS.store(mods, Ordering::SeqCst);
+        PTT_ENABLED.store(enabled, Ordering::SeqCst);
+        if !enabled {
+            PTT_ACTIVE.store(false, Ordering::SeqCst);
+        }
+    }
+
+    pub fn drain_ptt(&self) -> Vec<PttEvent> {
+        self.ptt_rx.try_iter().collect()
     }
 
     /// Everything the user did since the last call. If the hook thread died,
@@ -152,7 +235,14 @@ impl Monitor {
 
 impl Drop for Monitor {
     fn drop(&mut self) {
+        PTT_ENABLED.store(false, Ordering::SeqCst);
+        PTT_ACTIVE.store(false, Ordering::SeqCst);
         if let Some(sink) = SINK.get()
+            && let Ok(mut g) = sink.lock()
+        {
+            *g = None;
+        }
+        if let Some(sink) = PTT_SINK.get()
             && let Ok(mut g) = sink.lock()
         {
             *g = None;

@@ -1,0 +1,1965 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Airfall</title>
+<style>
+  :root {
+    --bg: rgba(10, 11, 14, 0.88);
+    --bg-drawer: #0a0b0e;
+    --surface: #14161b;
+    --surface-hover: #1b1e25;
+    --surface-active: rgba(247, 246, 242, 0.12);
+    --ink: #f7f6f2;
+    --ink-2: #9ca3af;
+    --ink-3: #6b7280;
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.18);
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Inter", "Nirmala UI", system-ui, sans-serif;
+    --mono: "Cascadia Mono", "JetBrains Mono", "Consolas", monospace;
+  }
+  * { box-sizing: border-box; }
+  .hidden { display: none !important; }
+  html, body {
+    margin: 0; padding: 0; width: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 12.5px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    user-select: none;
+  }
+  .shell {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    background: var(--bg);
+  }
+
+  /* 46px Floating Command Capsule */
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 46px;
+    padding: 0 8px 0 10px;
+    border-bottom: 1px solid transparent;
+    flex-shrink: 0;
+  }
+  .shell.has-sub .bar {
+    border-bottom-color: var(--line);
+  }
+
+  .grip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 4px;
+    cursor: grab;
+    flex-shrink: 0;
+    border-radius: 5px;
+  }
+  .grip:hover { background: var(--surface); }
+  .grip:active { cursor: grabbing; }
+
+  .brand-mark {
+    width: 18px;
+    height: 18px;
+    display: block;
+    flex-shrink: 0;
+  }
+
+  .status-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--ink-3);
+    flex-shrink: 0;
+  }
+  .status-dot.ready { background: var(--ink-2); }
+  .status-dot.connecting {
+    background: var(--warn);
+    animation: pulse-dot 1s ease-in-out infinite;
+  }
+  .status-dot.ok { background: var(--ok); }
+  .status-dot.warn { background: var(--warn); }
+  .status-dot.err { background: var(--err); }
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.85); }
+  }
+
+  #wave-canvas {
+    display: block;
+    width: 20px;
+    height: 16px;
+    flex-shrink: 0;
+  }
+
+  .cmd-input {
+    flex: 1;
+    min-width: 110px;
+    background: transparent;
+    border: 0;
+    outline: none;
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 400;
+    padding: 4px 2px;
+    user-select: text;
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+  }
+  .cmd-input::placeholder { color: var(--ink-3); }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+  }
+
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 2px;
+    height: 26px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 0 7px;
+    height: 20px;
+    border-radius: 4px;
+    cursor: pointer;
+    letter-spacing: 0.01em;
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .seg button:hover { color: var(--ink); }
+  .seg button.active {
+    background: var(--surface-active);
+    color: var(--ink);
+  }
+
+  .btn {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--ink-2);
+    border-radius: 6px;
+    padding: 0 9px;
+    height: 26px;
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .btn:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+    border-color: var(--line-strong);
+  }
+  .btn.live-on {
+    color: var(--ink);
+    border-color: rgba(34, 197, 94, 0.48);
+    background: rgba(34, 197, 94, 0.12);
+  }
+  .btn.live-connecting {
+    color: #fde68a;
+    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.10);
+  }
+  .btn.stop-btn {
+    color: #fecaca;
+    border-color: rgba(239, 68, 68, 0.55);
+    background: rgba(239, 68, 68, 0.14);
+  }
+  .btn.stop-btn:hover {
+    color: #ffffff;
+    background: rgba(239, 68, 68, 0.28);
+    border-color: rgba(239, 68, 68, 0.8);
+  }
+  .btn.primary {
+    background: var(--ink);
+    color: #0a0b0e;
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .btn.primary:hover { background: #e5e7eb; color: #0a0b0e; }
+  .btn.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--ink-3);
+    padding: 0 6px;
+  }
+  .btn.ghost:hover {
+    background: var(--surface);
+    color: var(--ink-2);
+    border-color: transparent;
+  }
+
+  .live-led {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--ink-3);
+    display: inline-block;
+  }
+  .btn.live-connecting .live-led {
+    background: var(--warn);
+    animation: pulse-dot 1s ease-in-out infinite;
+  }
+  .btn.live-on .live-led { background: var(--ok); }
+
+  .icon-btn {
+    width: 24px;
+    height: 26px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 0;
+    color: var(--ink-2);
+    cursor: pointer;
+    border-radius: 5px;
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .icon-btn:hover { color: var(--ink); background: var(--surface-hover); }
+  .icon-btn.active { color: var(--ink); background: var(--surface-active); }
+  .icon-btn svg { transition: transform 140ms ease; transform-origin: center; }
+  .icon-btn.open svg.chev { transform: rotate(180deg); }
+
+  /* 26px Monochrome Live Step Telemetry Strip */
+  .ticker {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 12px;
+    height: 26px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(10, 11, 14, 0.94);
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  .ticker-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: 1;
+    min-width: 0;
+  }
+  .ticker-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .ticker.err .ticker-dot { background: var(--err); }
+  .ticker.warn .ticker-dot { background: var(--warn); }
+  .ticker.watch .ticker-dot { background: var(--ok); }
+  .ticker.working .ticker-dot {
+    background: var(--ink);
+    animation: pulse-dot 1s ease-in-out infinite;
+  }
+  .ticker-msg {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink-2);
+    user-select: text;
+    font-variant-numeric: tabular-nums;
+  }
+  .ticker-msg .crumb-cur { color: var(--ink); font-weight: 500; }
+  .ticker-msg .crumb-sep { color: var(--ink-3); margin: 0 5px; }
+  .ticker.err .ticker-msg { color: #fca5a5; }
+  .ticker.warn .ticker-msg { color: #fde68a; }
+  .ticker-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .ticker .btn {
+    height: 19px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  /* 460px Slide-Down Drawer */
+  .drawer {
+    display: flex;
+    flex-direction: column;
+    height: 460px;
+    background: var(--bg-drawer);
+  }
+  .drawer-tabs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    height: 36px;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .tab-row {
+    display: flex;
+    gap: 18px;
+    height: 100%;
+    align-items: stretch;
+  }
+  .tab-btn {
+    border: 0;
+    border-bottom: 1.5px solid transparent;
+    background: transparent;
+    color: var(--ink-3);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 0 1px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+  .tab-btn:hover { color: var(--ink-2); }
+  .tab-btn.active {
+    color: var(--ink);
+    border-bottom-color: var(--ink);
+  }
+  .tab-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .model-readout {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    cursor: pointer;
+  }
+  .model-readout:hover { color: var(--ink-2); }
+
+  .pane {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px;
+  }
+  .pane::-webkit-scrollbar { width: 5px; }
+  .pane::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 3px; }
+
+  .onboard {
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .onboard-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .onboard-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .onboard-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  /* Hairline Transcript Rows */
+  .tx-row {
+    display: grid;
+    grid-template-columns: 54px 1fr;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 12.5px;
+  }
+  .tx-row:last-child { border-bottom: 0; }
+  .tx-role {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding-top: 1px;
+  }
+  .tx-role.user { color: var(--ink-2); }
+  .tx-role.system { color: var(--ink-3); }
+  .tx-role.error { color: var(--err); }
+  .tx-row.error .tx-text { color: #fca5a5; }
+  .tx-text {
+    color: var(--ink);
+    user-select: text;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+  .tx-row.interim .tx-text { color: var(--ink-2); }
+
+  /* Hairline Form & Section Structure */
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 0 6px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 2px;
+  }
+  .sec-head:first-child { padding-top: 0; }
+  .sec-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-3);
+  }
+  .sec-actions { display: flex; align-items: center; gap: 6px; }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .row:last-child { border-bottom: 0; }
+  .row-label {
+    flex: 1;
+    min-width: 0;
+  }
+  .row-label strong {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .row-label span {
+    display: block;
+    font-size: 11px;
+    color: var(--ink-3);
+    margin-top: 1px;
+  }
+  .row-ctrl {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .field, select.field {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--ink);
+    border-radius: 5px;
+    padding: 4px 8px;
+    height: 27px;
+    font-family: var(--font);
+    font-size: 12px;
+    outline: none;
+  }
+  select.field option { background: #14161b; color: var(--ink); }
+  .field:focus { border-color: var(--line-strong); }
+  .field.sm { width: 175px; }
+  .field.md { width: 220px; }
+  .field.grow { flex: 1; min-width: 0; }
+
+  /* Minimal Toggle Switch */
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 32px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute;
+    inset: 0;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease;
+  }
+  .slider::before {
+    content: "";
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    left: 2px;
+    top: 2px;
+    border-radius: 50%;
+    background: var(--ink-2);
+    transition: transform 140ms ease, background 140ms ease;
+  }
+  .switch input:checked + .slider {
+    background: var(--ink);
+    border-color: var(--ink);
+  }
+  .switch input:checked + .slider::before {
+    transform: translateX(14px);
+    background: #0a0b0e;
+  }
+
+  /* Mic RMS Verification Strip */
+  .mic-meter-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 5px;
+  }
+  .mic-meter-track {
+    width: 120px;
+    height: 4px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .mic-meter-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--ok);
+    transition: width 60ms linear;
+  }
+  .inline-warn {
+    font-size: 11px;
+    color: var(--warn);
+    margin-top: 3px;
+  }
+
+  /* Multi-Provider BYOK & Voice Bridge UI */
+  .voice-badge {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--ink-2);
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    padding: 2px 7px;
+    border-radius: 999px;
+    letter-spacing: 0.01em;
+  }
+  .voice-badge.realtime { color: #86efac; border-color: rgba(34, 197, 94, 0.35); }
+  .key-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 0 8px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 6px;
+  }
+  .key-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink-2);
+    cursor: pointer;
+    font-family: var(--font);
+  }
+  .key-pill:hover { background: var(--surface); color: var(--ink); }
+  .key-pill.active { background: var(--surface-hover); border-color: var(--line-strong); color: var(--ink); }
+  .key-pill .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
+  .key-pill.saved .dot { background: var(--ok); }
+  .free-helper {
+    margin-top: 7px;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .free-helper summary {
+    cursor: pointer;
+    color: var(--ink-2);
+    user-select: none;
+    outline: none;
+  }
+  .free-helper summary:hover { color: var(--ink); }
+  .free-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  /* Voice Selector Hairline Grid */
+  .voice-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 10px;
+  }
+  .voice-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 8px;
+    border-bottom: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    cursor: pointer;
+    transition: background 110ms ease;
+  }
+  .voice-item:nth-child(2n) { border-right: 0; }
+  .voice-item:nth-last-child(-n+2) { border-bottom: 0; }
+  .voice-item:hover { background: var(--surface); }
+  .voice-item.selected { background: var(--surface-hover); }
+  .voice-meta { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .voice-radio {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+    flex-shrink: 0;
+  }
+  .voice-item.selected .voice-radio {
+    background: var(--ink);
+    border-color: var(--ink);
+  }
+  .voice-name { font-size: 12px; font-weight: 600; color: var(--ink); }
+  .voice-desc { font-size: 11px; color: var(--ink-3); }
+
+  /* Memory List */
+  .mem-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .mem-row:last-child { border-bottom: 0; }
+  .mem-body { flex: 1; min-width: 0; }
+  .mem-app {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    margin-bottom: 2px;
+  }
+  .mem-text {
+    font-size: 12px;
+    color: var(--ink);
+    user-select: text;
+    word-break: break-word;
+  }
+  .mem-meta {
+    font-size: 10.5px;
+    color: var(--ink-3);
+    margin-top: 2px;
+  }
+  .mem-btns {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .mem-btns .btn { height: 22px; padding: 0 6px; font-size: 10.5px; }
+  .mem-btns .btn.pinned { color: var(--ink); border-color: var(--line-strong); }
+
+  .about-foot {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0 4px;
+    margin-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+  .about-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .about-sub { font-size: 11px; color: var(--ink-3); }
+
+  .muted { color: var(--ink-3); font-size: 12px; padding: 8px 0; }
+  .mono { font-family: var(--mono); }
+  .status-line { font-size: 11px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div class="shell" id="shell">
+  <!-- 46px Draggable Floating Command Capsule -->
+  <div class="bar">
+    <div class="grip" id="drag-grip" title="Drag Airfall capsule">
+      <span class="status-dot" id="status-dot"></span>
+      <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-label="Airfall">
+        <polygon points="28,8 36,8 28.5,20 16,40" fill="#F7F6F2"/>
+        <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
+        <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
+        <polygon points="16,40 19.2,56 10,56" fill="#F7F6F2"/>
+        <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
+        <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="#F7F6F2"/>
+        <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="#F7F6F2"/>
+      </svg>
+      <canvas id="wave-canvas" width="20" height="16"></canvas>
+    </div>
+
+    <input class="cmd-input" id="cmd-input" type="text" placeholder="Ask Airfall..." autocomplete="off" spellcheck="false" />
+
+    <div class="controls">
+      <div class="seg" id="mode-seg" title="Switch execution mode (Ctrl+D)">
+        <button data-mode="drive" type="button">Drive</button>
+        <button data-mode="guide" type="button">Guide</button>
+        <button data-mode="watch" type="button">Watch</button>
+        <button data-mode="dry_run" type="button">Dry</button>
+      </div>
+
+      <button class="btn" id="live-btn" type="button" title="Toggle Live Voice (Ctrl+Shift+K)">
+        <span class="live-led"></span>Mic
+      </button>
+
+      <button class="btn stop-btn hidden" id="stop-btn" type="button" title="Stop immediately (Esc x 2)">
+        Stop
+      </button>
+
+      <button class="icon-btn" id="drawer-btn" type="button" title="Open panel">
+        <svg class="chev" width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+
+      <button class="icon-btn" id="hide-btn" type="button" title="Minimize to taskbar (Alt+K)">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+          <path d="M3 10.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- 26px Monochrome Live Step Telemetry Strip -->
+  <div class="ticker hidden" id="ticker">
+    <div class="ticker-left">
+      <span class="ticker-dot" id="ticker-dot"></span>
+      <div class="ticker-msg" id="ticker-msg"></div>
+    </div>
+    <div class="ticker-actions" id="ticker-actions"></div>
+  </div>
+
+  <!-- Slide-Down Drawer -->
+  <div class="drawer hidden" id="drawer">
+    <div class="drawer-tabs">
+      <div class="tab-row">
+        <button class="tab-btn active" data-pane="transcript" type="button">Transcript</button>
+        <button class="tab-btn" data-pane="memory" type="button">Memory</button>
+        <button class="tab-btn" data-pane="voice" type="button">Voice &amp; Models</button>
+        <button class="tab-btn" data-pane="privacy" type="button">Privacy</button>
+      </div>
+      <div class="tab-right">
+        <span class="model-readout" id="model-tag">gemini-4-live</span>
+        <button class="btn ghost" id="clear-overlay-btn" type="button">Clear Overlays</button>
+      </div>
+    </div>
+
+    <!-- Tab 1: Transcript -->
+    <div class="pane" id="pane-transcript">
+      <div class="onboard hidden" id="onboarding-card">
+        <div class="onboard-head">
+          <span class="onboard-title">Connect any AI Provider or Local Ollama</span>
+          <button class="btn ghost" id="ob-dismiss-btn" type="button">Dismiss</button>
+        </div>
+        <div class="onboard-row">
+          <select class="field" id="ob-vendor" style="width:128px">
+            <option value="auto">Auto-Detect Key</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Claude</option>
+            <option value="openrouter">OpenRouter ($0)</option>
+            <option value="ollama">Local Ollama</option>
+          </select>
+          <input class="field grow" id="ob-key-input" type="password" placeholder="Paste any API key (AIza... / sk-... / sk-ant-... / sk-or-...)" />
+          <button class="btn primary" id="ob-save-key-btn" type="button">Save &amp; Verify</button>
+          <button class="btn" id="ob-ping-btn" type="button">Test</button>
+        </div>
+        <div class="status-line" id="ob-ping-out" style="margin-top:6px">Stored encrypted per-user in %APPDATA%\Airfall (DPAPI). Zero keys leave your PC except direct API calls.</div>
+        <details class="free-helper" id="ob-free-helper">
+          <summary>Don't have a key? Get a free one in 60s</summary>
+          <div class="free-links">
+            <button class="btn" type="button" data-open-url="https://aistudio.google.com/apikey">Google AI Studio (Free &middot; Recommended)</button>
+            <button class="btn" type="button" data-open-url="https://openrouter.ai/keys">OpenRouter (Free Router &middot; $0)</button>
+            <button class="btn" type="button" data-use-ollama="1">Use Local Ollama (100% Free &amp; Offline)</button>
+          </div>
+        </details>
+      </div>
+      <div id="tx-list"></div>
+    </div>
+
+    <!-- Tab 2: Memory (SQLite memory.db) -->
+    <div class="pane hidden" id="pane-memory">
+      <div class="sec-head">
+        <span class="sec-title" id="mem-summary">Learned Rules &amp; Playbooks</span>
+        <div class="sec-actions">
+          <button class="btn" id="mem-refresh-btn" type="button">Refresh</button>
+          <button class="btn stop-btn" id="mem-clear-btn" type="button">Clear All</button>
+        </div>
+      </div>
+
+      <div class="sec-head" style="margin-top:4px">
+        <span class="sec-title">Mistake Constraints</span>
+      </div>
+      <div id="mem-corrections-list"></div>
+
+      <div class="sec-head" style="margin-top:8px">
+        <span class="sec-title">App Playbooks</span>
+      </div>
+      <div id="mem-playbooks-list"></div>
+    </div>
+
+    <!-- Tab 3: Voice & Models -->
+    <div class="pane hidden" id="pane-voice">
+      <div class="sec-head">
+        <span class="sec-title">Provider &amp; API Key (BYOK)</span>
+        <div class="sec-actions">
+          <span class="status-line" id="k-gemini-state">checking</span>
+          <button class="btn" id="ping-btn" type="button">Ping</button>
+          <button class="btn" id="reconnect-btn" type="button">Reconnect</button>
+        </div>
+      </div>
+
+      <div class="key-pills" id="vendor-pills">
+        <button class="key-pill" data-vendor-pick="gemini" type="button"><span class="dot"></span>Gemini</button>
+        <button class="key-pill" data-vendor-pick="openai" type="button"><span class="dot"></span>OpenAI</button>
+        <button class="key-pill" data-vendor-pick="anthropic" type="button"><span class="dot"></span>Claude</button>
+        <button class="key-pill" data-vendor-pick="openrouter" type="button"><span class="dot"></span>OpenRouter</button>
+        <button class="key-pill saved" data-vendor-pick="ollama" type="button"><span class="dot"></span>Local Ollama</button>
+      </div>
+
+      <div class="row" style="flex-direction:column;align-items:stretch;gap:6px">
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px">
+          <strong id="byok-title" style="font-size:12.5px;font-weight:500">API Key (Auto-Detects Provider)</strong>
+          <span id="ping-out" style="font-size:11px;color:var(--ink-3)">Paste any key (auto-detects Gemini, OpenAI, Claude, OpenRouter)</span>
+        </div>
+        <div class="row-ctrl" style="width:100%">
+          <select class="field" id="s-vendor" style="width:126px">
+            <option value="auto">Auto-Detect</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="openrouter">OpenRouter ($0)</option>
+            <option value="ollama">Local Ollama</option>
+          </select>
+          <input class="field grow" id="k-gemini" type="password" placeholder="AIza... / sk-... / sk-ant-... / sk-or-..." />
+          <input class="field grow hidden" id="s-ollama-url" type="text" placeholder="http://localhost:11434/v1" />
+          <button class="btn primary" id="save-gemini-btn" type="button">Save &amp; Verify</button>
+        </div>
+      </div>
+
+      <details class="free-helper" id="settings-free-helper">
+        <summary>Don't have a key? Get a free one in 60s</summary>
+        <div class="free-links">
+          <button class="btn" type="button" data-open-url="https://aistudio.google.com/apikey">Google AI Studio (Free &middot; Recommended)</button>
+          <button class="btn" type="button" data-open-url="https://openrouter.ai/keys">OpenRouter (Free Router &middot; $0)</button>
+          <button class="btn" type="button" data-use-ollama="1">Use Local Ollama (100% Free &amp; Offline)</button>
+        </div>
+      </details>
+
+      <div class="sec-head" style="margin-top:10px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="sec-title">Live Voice</span>
+          <span class="voice-badge realtime" id="voice-mode-badge">Native Realtime Voice</span>
+        </div>
+        <span class="status-line" id="voice-status"></span>
+      </div>
+      <div class="voice-list" id="voice-list"></div>
+
+      <div class="sec-head">
+        <span class="sec-title">Models &amp; Speech</span>
+        <button class="btn primary" id="save-voice-models-btn" type="button">Apply</button>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Speak Typed Replies</strong><span>Read text responses aloud automatically using selected voice persona</span></div>
+        <div class="row-ctrl">
+          <label class="switch" title="Speak typed responses"><input type="checkbox" id="s-spoken-voice" /><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Language Lock</strong><span>Speech recognition and spoken reply language</span></div>
+        <div class="row-ctrl">
+          <select class="field sm" id="s-lang">
+            <option value="auto">Auto (EN / HI / Hinglish)</option>
+            <option value="en">English</option>
+            <option value="hi">Hindi</option>
+            <option value="hinglish">Hinglish</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label">
+          <strong>Microphone Input</strong>
+          <span>Windows WASAPI capture device &amp; RMS check</span>
+          <div class="mic-meter-wrap">
+            <div class="mic-meter-track"><div class="mic-meter-fill" id="mic-test-bar"></div></div>
+            <span class="status-line mono" id="mic-rms-val">0%</span>
+          </div>
+          <div class="inline-warn hidden" id="mic-warn">Microphone unavailable — select input in Settings</div>
+        </div>
+        <div class="row-ctrl">
+          <select class="field" id="s-mic" style="width:140px"><option value="">System Default</option></select>
+          <button class="btn" id="mic-test-btn" type="button">Test Mic</button>
+        </div>
+      </div>
+
+      <div class="row" id="row-live-model">
+        <div class="row-label"><strong>Live Voice Model</strong><span id="live-model-desc">Real-time screen &amp; voice session</span></div>
+        <div class="row-ctrl">
+          <select class="field sm" id="s-live">
+            <option value="gemini-live:gemini-4-live">gemini-4-live</option>
+            <option value="gemini-live:gemini-live-1">gemini-live-1</option>
+            <option value="gemini-live:gemini-2.5-flash-native-audio-preview-12-2025">gemini-2.5-flash-live</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Planner Model</strong><span>Autonomous multi-step planning &amp; vision</span></div>
+        <div class="row-ctrl">
+          <select class="field sm" id="s-provider">
+            <option value="gemini:gemini-4-hydrogen">gemini-4-hydrogen</option>
+            <option value="gemini:gemini-4-neon">gemini-4-neon</option>
+            <option value="gemini:gemini-4-carbon">gemini-4-carbon</option>
+            <option value="gemini:gemini-3-flash-preview">gemini-3-flash-preview</option>
+          </select>
+          <button class="btn" id="refresh-models-btn" type="button" title="Refresh available models">&#8635;</button>
+        </div>
+      </div>
+
+      <div class="row hidden" id="row-custom-model">
+        <div class="row-label"><strong>Custom Model ID</strong><span>Optional override for OpenRouter or Local Ollama</span></div>
+        <div class="row-ctrl">
+          <input class="field sm" id="s-custom-model" type="text" placeholder="e.g. openrouter/free or qwen2.5vl:7b" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Fast Vision &amp; Distillation</strong><span>Quick visual verification and rule extraction</span></div>
+        <div class="row-ctrl">
+          <select class="field sm" id="s-fast">
+            <option value="gemini:gemini-4-hydrogen">gemini-4-hydrogen</option>
+            <option value="gemini:gemini-4-neon">gemini-4-neon</option>
+            <option value="gemini:gemini-3-flash-preview">gemini-3-flash-preview</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Capture Quality &amp; VAD Pause</strong><span>Frame detail and end-of-speech pause</span></div>
+        <div class="row-ctrl">
+          <select class="field" id="s-media-res" style="width:92px">
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+          <select class="field" id="s-silence" style="width:78px">
+            <option value="450">450ms</option>
+            <option value="650">650ms</option>
+            <option value="900">900ms</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Privacy & About -->
+    <div class="pane hidden" id="pane-privacy">
+      <div class="sec-head">
+        <span class="sec-title">Execution Guardrails</span>
+        <button class="btn primary" id="save-privacy-btn" type="button">Apply</button>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Confirm Before Send</strong><span>Pause for confirmation before clicking Send on messages or emails</span></div>
+        <div class="row-ctrl">
+          <label class="switch"><input type="checkbox" id="s-confirm-send" /><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Autonomous Drive Execution</strong><span>Act continuously without prompting every routine step</span></div>
+        <div class="row-ctrl">
+          <label class="switch"><input type="checkbox" id="s-autopilot" /><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Excluded Apps</strong><span>Apps never captured, indexed, or read by screen grounding</span></div>
+        <div class="row-ctrl">
+          <input class="field md" id="s-excluded" type="text" placeholder="1Password, Bitwarden, KeePassXC" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Private Target App</strong><span>Lock capture &amp; actions to a single app window</span></div>
+        <div class="row-ctrl">
+          <input class="field md" id="s-target-app" type="text" placeholder="Leave blank for active screen" />
+        </div>
+      </div>
+
+      <div class="sec-head" style="margin-top:6px">
+        <span class="sec-title">Input &amp; Desktop Shell</span>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Cursor Speed &amp; Push-to-Talk</strong><span>Pointer smoothing and hold-to-speak shortcut</span></div>
+        <div class="row-ctrl">
+          <select class="field" id="s-speed" style="width:94px">
+            <option value="instant">Instant</option>
+            <option value="fast">Fast</option>
+            <option value="smooth">Smooth</option>
+          </select>
+          <select class="field" id="s-ptt" style="width:120px">
+            <option value="ctrl+space">Ctrl+Space</option>
+            <option value="alt+space">Alt+Space</option>
+            <option value="ctrl+shift+space">Ctrl+Shift+Space</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Thinking Depth &amp; Spoken Fallback</strong><span>Model depth and SAPI voice when Live is off</span></div>
+        <div class="row-ctrl">
+          <select class="field" id="s-thinking" style="width:94px">
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+          <label class="switch" title="Spoken fallback"><input type="checkbox" id="s-spoken" /><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-label"><strong>Show Ink Controls &amp; Launch at Login</strong><span>Display hover controls on overlays and auto-start on login</span></div>
+        <div class="row-ctrl">
+          <label class="switch" title="Show Ink Controls"><input type="checkbox" id="s-drawvis" /><span class="slider"></span></label>
+          <label class="switch" title="Launch at Login"><input type="checkbox" id="s-login" /><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <div class="about-foot">
+        <svg width="32" height="32" viewBox="0 0 64 64" fill="none" aria-label="Airfall Mark">
+          <polygon points="28,8 36,8 28.5,20 16,40" fill="#F7F6F2"/>
+          <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
+          <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
+          <polygon points="16,40 19.2,56 10,56" fill="#F7F6F2"/>
+          <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
+          <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="#F7F6F2"/>
+          <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="#F7F6F2"/>
+        </svg>
+        <div>
+          <div class="about-title">Airfall v1.0</div>
+          <div class="about-sub">Windows-native voice, vision, and screen-control agent &middot; Open-source MIT fork of Freefall</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const GEMINI_VOICES = [
+  { name: "Kore", desc: "Balanced \u00b7 Crisp" },
+  { name: "Puck", desc: "Bright \u00b7 Energetic" },
+  { name: "Charon", desc: "Deep \u00b7 Grounded" },
+  { name: "Fenrir", desc: "Warm \u00b7 Resonant" },
+  { name: "Aoede", desc: "Clear \u00b7 Melodic" },
+  { name: "Leda", desc: "Calm \u00b7 Steady" },
+  { name: "Orus", desc: "Direct \u00b7 Firm" },
+  { name: "Zephyr", desc: "Light \u00b7 Airy" }
+];
+
+const OPENAI_VOICES = [
+  { name: "Marin", desc: "Crisp \u00b7 Natural" },
+  { name: "Cedar", desc: "Warm \u00b7 Calm" },
+  { name: "Alloy", desc: "Balanced \u00b7 Clear" },
+  { name: "Ash", desc: "Deep \u00b7 Grounded" },
+  { name: "Ballad", desc: "Melodic \u00b7 Expressive" },
+  { name: "Coral", desc: "Bright \u00b7 Friendly" },
+  { name: "Echo", desc: "Smooth \u00b7 Neutral" },
+  { name: "Sage", desc: "Composed \u00b7 Crisp" },
+  { name: "Shimmer", desc: "Airy \u00b7 Light" },
+  { name: "Verse", desc: "Focused \u00b7 Direct" }
+];
+
+const BRIDGE_VOICES = [
+  { name: "Windows Default", desc: "On-device WinRT Speech + SAPI Voice" }
+];
+
+const VENDOR_KEY_ENV = {
+  gemini: "GEMINI_API_KEY",
+  openai: "OPENAI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  openrouter: "OPENROUTER_API_KEY"
+};
+
+const VENDOR_CURATED_MODELS = {
+  gemini: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3-flash-preview"],
+  openai: ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"],
+  anthropic: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+  openrouter: ["openrouter/free", "google/gemini-2.5-flash", "anthropic/claude-haiku-4.5", "openai/gpt-5-mini"],
+  ollama: ["llama3.2-vision", "qwen2.5vl:7b", "llava:latest"]
+};
+
+const VENDOR_LIVE_OPTIONS = {
+  gemini: [
+    { value: "gemini-live:gemini-4-live", label: "gemini-4-live" },
+    { value: "gemini-live:gemini-live-1", label: "gemini-live-1" },
+    { value: "gemini-live:gemini-2.5-flash-native-audio-preview-12-2025", label: "gemini-2.5-flash-live" }
+  ],
+  openai: [
+    { value: "openai-realtime:gpt-realtime-2.1", label: "gpt-realtime-2.1" },
+    { value: "openai-realtime:gpt-realtime-2.1-mini", label: "gpt-realtime-2.1-mini" }
+  ]
+};
+
+function detectVendorPrefix(k) {
+  const s = String(k || "").trim();
+  if (!s) return null;
+  if (s.startsWith("AIza")) return "gemini";
+  if (s.startsWith("sk-ant-")) return "anthropic";
+  if (s.startsWith("sk-or-")) return "openrouter";
+  if (s.startsWith("sk-")) return "openai";
+  return null;
+}
+
+const post = (obj) => {
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(JSON.stringify(obj));
+  }
+};
+
+let snap = null;
+let drawerOpen = false;
+let activePane = "transcript";
+let settingsDirty = false;
+let onboardingDismissed = false;
+let autoOpenedOnboard = false;
+let lastResizeHeight = 0;
+let editingMemoryKey = null;
+
+const $ = (id) => document.getElementById(id);
+
+function escHtml(s) {
+  return String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+}
+
+function normMode(m) {
+  const raw = String(m || "drive").trim().toLowerCase();
+  if (raw === "dry-run" || raw === "dry" || raw === "dry_run") return "dry_run";
+  if (raw === "guide" || raw === "watch" || raw === "drive") return raw;
+  return "drive";
+}
+
+// Minimal 5-tick vertical hairline WASAPI RMS equalizer
+const waveCanvas = $("wave-canvas");
+const waveCtx = waveCanvas.getContext("2d");
+const wavePhases = [0.2, 1.1, 2.0, 2.9, 3.8];
+let targetLevel = 0;
+let smoothLevel = 0;
+let waveActive = false;
+let waveRaf = null;
+
+function drawEqualizer() {
+  const w = waveCanvas.width;
+  const h = waveCanvas.height;
+  waveCtx.clearRect(0, 0, w, h);
+  smoothLevel += (targetLevel - smoothLevel) * 0.28;
+  const t = performance.now() * 0.01;
+  const showBars = waveActive && smoothLevel > 0.025;
+  waveCtx.fillStyle = showBars ? "#22c55e" : "#4b5563";
+  const barW = 1.5;
+  const gap = 2.5;
+  const startX = 1;
+  for (let i = 0; i < 5; i++) {
+    const wave = showBars ? (0.45 + 0.55 * Math.abs(Math.sin(t + wavePhases[i] + smoothLevel * 3.5))) : 0;
+    const barH = showBars ? Math.max(3, Math.min(h - 2, Math.round(3 + smoothLevel * 12 * wave))) : 3;
+    const x = startX + i * (barW + gap);
+    const y = Math.round((h - barH) / 2);
+    waveCtx.fillRect(x, y, barW, barH);
+  }
+  if (waveActive || smoothLevel > 0.02) {
+    waveRaf = requestAnimationFrame(drawEqualizer);
+  } else {
+    waveRaf = null;
+  }
+}
+
+function updateEqualizer(voiced, micLevel) {
+  waveActive = !!voiced;
+  const rms = Number(micLevel) || 0;
+  targetLevel = (waveActive && rms > 0.004) ? Math.min(1.0, rms * 4.5) : 0;
+  if (!waveRaf) drawEqualizer();
+}
+drawEqualizer();
+
+function syncWindowHeight() {
+  let h = 46;
+  if (!$("ticker").classList.contains("hidden")) h += 26;
+  if (drawerOpen) h += 460;
+  $("shell").classList.toggle("has-sub", h > 46);
+  if (h !== lastResizeHeight) {
+    lastResizeHeight = h;
+    post({ type: "resize_window", height: h });
+  }
+}
+
+function setDrawer(open, pane) {
+  drawerOpen = open;
+  if (pane) activePane = pane;
+  $("drawer").classList.toggle("hidden", !drawerOpen);
+  $("drawer-btn").classList.toggle("active", drawerOpen);
+  $("drawer-btn").classList.toggle("open", drawerOpen);
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.pane === activePane);
+  });
+  ["transcript", "memory", "voice", "privacy"].forEach((p) => {
+    $("pane-" + p).classList.toggle("hidden", p !== activePane);
+  });
+  if (drawerOpen && activePane === "memory") {
+    post({ type: "memory_refresh" });
+  }
+  syncWindowHeight();
+}
+
+function populateMics(devices, selected) {
+  const sel = $("s-mic");
+  const cur = settingsDirty ? sel.value : (selected || "");
+  const list = Array.isArray(devices) ? devices : [];
+  const opts = [`<option value="">System Default</option>`];
+  list.forEach((d) => opts.push(`<option value="${escHtml(d)}">${escHtml(d)}</option>`));
+  if (cur && !list.includes(cur)) opts.push(`<option value="${escHtml(cur)}">${escHtml(cur)}</option>`);
+  sel.innerHTML = opts.join("");
+  sel.value = cur;
+}
+
+function renderVoices(voiceMode, activeVendor, selectedVoice, previewing) {
+  const host = $("voice-list");
+  const isBridge = voiceMode === "local_bridge";
+  const badge = $("voice-mode-badge");
+  if (badge) {
+    badge.textContent = isBridge ? "Local Voice Bridge" : "Native Realtime Voice";
+    badge.classList.toggle("realtime", !isBridge);
+  }
+  const list = isBridge ? BRIDGE_VOICES : (activeVendor === "openai" ? OPENAI_VOICES : GEMINI_VOICES);
+  const cur = selectedVoice || list[0].name;
+  $("voice-status").textContent = previewing ? `Previewing ${previewing}...` : `Active: ${cur}`;
+  host.innerHTML = list.map((v) => {
+    const sel = v.name.toLowerCase() === cur.toLowerCase();
+    const isPrev = previewing && previewing.toLowerCase() === v.name.toLowerCase();
+    return `
+      <div class="voice-item ${sel ? "selected" : ""}" data-voice="${v.name}">
+        <div class="voice-meta">
+          <span class="voice-radio"></span>
+          <div>
+            <div class="voice-name">${v.name}</div>
+            <div class="voice-desc">${v.desc}</div>
+          </div>
+        </div>
+        <button class="btn" data-preview="${v.name}" type="button">${isPrev ? "Playing" : "Preview"}</button>
+      </div>`;
+  }).join("");
+
+  host.querySelectorAll(".voice-item").forEach((el) => {
+    el.onclick = (ev) => {
+      if (ev.target && ev.target.dataset && ev.target.dataset.preview) return;
+      const picked = el.dataset.voice;
+      if (snap && snap.settings) snap.settings.live_voice = picked;
+      $("voice-status").textContent = `Switching to ${picked}...`;
+      host.querySelectorAll(".voice-item").forEach((row) => {
+        row.classList.toggle("selected", row.dataset.voice === picked);
+      });
+      post({ type: "set_voice", voice: picked });
+      if (!(snap && snap.live_on)) {
+        post({ type: "preview_voice", voice: picked });
+      }
+    };
+  });
+  host.querySelectorAll("button[data-preview]").forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      post({ type: "preview_voice", voice: btn.dataset.preview });
+    };
+  });
+}
+
+function populateVendorModels(vendor, availableModels, currentProvider, currentFast, currentLive) {
+  const v = vendor || "gemini";
+  const models = (Array.isArray(availableModels) && availableModels.length)
+    ? availableModels
+    : (VENDOR_CURATED_MODELS[v] || VENDOR_CURATED_MODELS.gemini);
+  const makeOpts = (selEl, curFull) => {
+    const curModel = String(curFull || "").includes(":") ? String(curFull).split(":").slice(1).join(":") : String(curFull || "");
+    const list = models.includes(curModel) || !curModel ? models : [curModel, ...models];
+    selEl.innerHTML = list.map((m) => `<option value="${escHtml(v + ":" + m)}">${escHtml(m)}</option>`).join("");
+    if (curFull && Array.from(selEl.options).some((o) => o.value === curFull)) {
+      selEl.value = curFull;
+    } else if (selEl.options.length) {
+      selEl.selectedIndex = 0;
+    }
+  };
+  makeOpts($("s-provider"), currentProvider);
+  makeOpts($("s-fast"), currentFast);
+
+  const liveSel = $("s-live");
+  if (v === "gemini" || v === "openai") {
+    const opts = VENDOR_LIVE_OPTIONS[v];
+    liveSel.disabled = false;
+    liveSel.innerHTML = opts.map((o) => `<option value="${escHtml(o.value)}">${escHtml(o.label)}</option>`).join("");
+    if (currentLive && Array.from(liveSel.options).some((o) => o.value === currentLive)) {
+      liveSel.value = currentLive;
+    }
+    $("live-model-desc").textContent = v === "openai" ? "OpenAI Realtime WebSocket + voice" : "Real-time screen & voice session";
+  } else {
+    const curProv = currentProvider || (v + ":" + (models[0] || ""));
+    const bridgeVal = "bridge:" + curProv;
+    liveSel.innerHTML = `<option value="${escHtml(bridgeVal)}">Local Voice Bridge (WinRT Speech + SAPI)</option>`;
+    liveSel.value = bridgeVal;
+    liveSel.disabled = true;
+    $("live-model-desc").textContent = "On-device Windows Speech + SAPI audio bridge ($0 extra key)";
+  }
+
+  const showCustom = v === "openrouter" || v === "ollama";
+  $("row-custom-model").classList.toggle("hidden", !showCustom);
+  if (showCustom && currentProvider && currentProvider.includes(":")) {
+    $("s-custom-model").value = currentProvider.split(":").slice(1).join(":");
+  }
+}
+
+function renderMemory(playbooks, corrections) {
+  const corrs = Array.isArray(corrections) ? corrections : [];
+  const pbs = Array.isArray(playbooks) ? playbooks : [];
+  $("mem-summary").textContent = `${corrs.length} rules \u00b7 ${pbs.length} playbooks`;
+
+  const corrEl = $("mem-corrections-list");
+  if (!corrs.length) {
+    corrEl.innerHTML = `<div class="muted">No learned mistake rules yet. Correct Airfall anytime to save a rule.</div>`;
+  } else {
+    corrEl.innerHTML = corrs.map((c) => {
+      const key = `rule:${c.id}`;
+      const isEditing = editingMemoryKey === key;
+      const body = isEditing
+        ? `<div style="display:flex;gap:6px;margin-top:3px">
+             <input class="field grow" id="edit-${key}" value="${escHtml(c.rule_text)}" />
+             <button class="btn primary" data-mem-save="rule:${c.id}" type="button">Save</button>
+             <button class="btn" data-mem-cancel="1" type="button">Cancel</button>
+           </div>`
+        : `<div class="mem-text">${escHtml(c.rule_text)}</div>`;
+      return `
+        <div class="mem-row">
+          <div class="mem-body">
+            <div class="mem-app">${escHtml(c.app_id || "global")}</div>
+            ${body}
+          </div>
+          <div class="mem-btns">
+            <button class="btn ${c.pinned ? "pinned" : ""}" data-mem-pin="rule:${c.id}:${c.pinned ? 0 : 1}" type="button">${c.pinned ? "Pinned" : "Pin"}</button>
+            <button class="btn" data-mem-edit="rule:${c.id}" type="button">Edit</button>
+            <button class="btn stop-btn" data-mem-del="rule:${c.id}" type="button">Delete</button>
+          </div>
+        </div>`;
+    }).join("");
+  }
+
+  const pbEl = $("mem-playbooks-list");
+  if (!pbs.length) {
+    pbEl.innerHTML = `<div class="muted">No saved app workflows yet.</div>`;
+  } else {
+    pbEl.innerHTML = pbs.map((p) => {
+      const key = `playbook:${p.id}`;
+      const isEditing = editingMemoryKey === key;
+      const body = isEditing
+        ? `<div style="display:flex;gap:6px;margin-top:3px">
+             <input class="field grow" id="edit-${key}" value="${escHtml(p.task_pattern)}" />
+             <button class="btn primary" data-mem-save="playbook:${p.id}" type="button">Save</button>
+             <button class="btn" data-mem-cancel="1" type="button">Cancel</button>
+           </div>`
+        : `<div class="mem-text">${escHtml(p.task_pattern)}</div>
+           <div class="mem-meta">${Number(p.success_count || 1)} verified runs</div>`;
+      return `
+        <div class="mem-row">
+          <div class="mem-body">
+            <div class="mem-app">${escHtml(p.app_id || "global")}</div>
+            ${body}
+          </div>
+          <div class="mem-btns">
+            <button class="btn ${p.pinned ? "pinned" : ""}" data-mem-pin="playbook:${p.id}:${p.pinned ? 0 : 1}" type="button">${p.pinned ? "Pinned" : "Pin"}</button>
+            <button class="btn" data-mem-edit="playbook:${p.id}" type="button">Edit</button>
+            <button class="btn stop-btn" data-mem-del="playbook:${p.id}" type="button">Delete</button>
+          </div>
+        </div>`;
+    }).join("");
+  }
+
+  document.querySelectorAll("[data-mem-pin]").forEach((btn) => {
+    btn.onclick = () => {
+      const [kind, id, flag] = btn.dataset.memPin.split(":");
+      post({ type: "memory_pin", kind, id: Number(id), pinned: flag === "1" });
+    };
+  });
+  document.querySelectorAll("[data-mem-edit]").forEach((btn) => {
+    btn.onclick = () => {
+      editingMemoryKey = btn.dataset.memEdit;
+      renderMemory(pbs, corrs);
+    };
+  });
+  document.querySelectorAll("[data-mem-cancel]").forEach((btn) => {
+    btn.onclick = () => {
+      editingMemoryKey = null;
+      renderMemory(pbs, corrs);
+    };
+  });
+  document.querySelectorAll("[data-mem-save]").forEach((btn) => {
+    btn.onclick = () => {
+      const [kind, id] = btn.dataset.memSave.split(":");
+      const inp = $("edit-" + btn.dataset.memSave);
+      if (inp && inp.value.trim()) {
+        editingMemoryKey = null;
+        post({ type: "memory_update", kind, id: Number(id), text: inp.value.trim() });
+      }
+    };
+  });
+  document.querySelectorAll("[data-mem-del]").forEach((btn) => {
+    btn.onclick = () => {
+      const [kind, id] = btn.dataset.memDel.split(":");
+      post({ type: "memory_delete", kind, id: Number(id) });
+    };
+  });
+}
+
+function render(s) {
+  if (s && s._focus_input) {
+    setTimeout(() => $("cmd-input").focus(), 20);
+    return;
+  }
+  snap = s;
+
+  const liveState = s.live_state || (s.live_on ? (s.live_ready ? "listening" : "connecting") : "idle");
+  const dot = $("status-dot");
+  dot.className = "status-dot " + (
+    s.connection === "unreachable" ? "err" :
+    s.confirm ? "warn" :
+    liveState === "connecting" ? "connecting" :
+    liveState === "listening" ? "ok" :
+    (s.connection === "connected" ? "ready" : "")
+  );
+  dot.title = s.connection === "unreachable"
+    ? "Backend unreachable"
+    : liveState === "connecting"
+      ? "Connecting to Gemini Live..."
+      : liveState === "listening"
+        ? "Gemini Live connected — Listening"
+        : s.connection === "connected"
+          ? "Engine ready"
+          : "Starting...";
+
+  const micStreamActive = !!(s.live_on || s.ptt_active || s.mic_testing);
+  updateEqualizer(micStreamActive, s.mic_level);
+
+  // Mode is strictly independent from Voice state (Drive | Guide | Watch | Dry)
+  const curMode = normMode(s.settings && s.settings.mode);
+  document.querySelectorAll("#mode-seg button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === curMode);
+  });
+
+  const liveBtn = $("live-btn");
+  liveBtn.classList.toggle("live-on", liveState === "listening");
+  liveBtn.classList.toggle("live-connecting", liveState === "connecting");
+  liveBtn.title = liveState === "connecting"
+    ? "Connecting to Gemini Live..."
+    : liveState === "listening"
+      ? "Gemini Live connected — click to stop (Ctrl+Shift+K)"
+      : "Toggle Live Voice (Ctrl+Shift+K)";
+  $("model-tag").textContent = s.active_model || "gemini-4-live";
+
+  const isWorking = ["Thinking", "Thinking...", "Working", "Connecting", "Waiting for you", "Reading screen...", "Focusing window...", "Clicking target..."].includes(s.activity);
+  $("stop-btn").classList.toggle("hidden", !(isWorking || s.live_on || s.ptt_active || s.mic_testing || s.active_watch));
+
+  // Mic verification readout
+  const rmsPct = Math.round(Math.max(0, Math.min(1, (s.mic_level || 0) * 4.0)) * 100);
+  $("mic-test-bar").style.width = `${micStreamActive ? rmsPct : 0}%`;
+  $("mic-rms-val").textContent = `${micStreamActive ? rmsPct : 0}%`;
+  $("mic-test-btn").textContent = s.mic_testing ? "Stop Test" : "Test Mic";
+  const noDevices = Array.isArray(s.input_devices) && s.input_devices.length === 0;
+  const micWarnEl = $("mic-warn");
+  if (s.mic_error || noDevices) {
+    micWarnEl.textContent = s.mic_error || "Microphone unavailable — select input in Settings";
+    micWarnEl.classList.remove("hidden");
+  } else {
+    micWarnEl.classList.add("hidden");
+  }
+
+  const kp = s.key_presence || {};
+  const hasAnyKey = !!(kp.GEMINI_API_KEY || kp.OPENAI_API_KEY || kp.ANTHROPIC_API_KEY || kp.OPENROUTER_API_KEY);
+  const activeVendor = (s.settings && s.settings.active_vendor) || "gemini";
+  const showOnboard = !hasAnyKey && activeVendor !== "ollama" && !onboardingDismissed;
+  $("onboarding-card").classList.toggle("hidden", !showOnboard);
+  if (showOnboard && !autoOpenedOnboard && !drawerOpen) {
+    autoOpenedOnboard = true;
+    setDrawer(true, "transcript");
+  }
+  if (s.key_status) {
+    $("ob-ping-out").textContent = s.key_status;
+  } else if (s.ping_status) {
+    $("ob-ping-out").textContent = s.ping_status;
+  }
+
+  // 26px Monochrome Live Step Telemetry Strip
+  const ticker = $("ticker");
+  const msgEl = $("ticker-msg");
+  const actEl = $("ticker-actions");
+  actEl.innerHTML = "";
+  ticker.className = "ticker";
+
+  const steps = Array.isArray(s.recent_steps) ? s.recent_steps : [];
+  if (s.confirm) {
+    ticker.classList.add("warn");
+    msgEl.innerHTML = `<span class="crumb-cur">Confirm:</span> ${escHtml(s.confirm.summary)}`;
+    const allow = document.createElement("button");
+    allow.className = "btn primary";
+    allow.textContent = "Allow";
+    allow.onclick = () => post({ type: "reply_confirm", confirm_id: s.confirm.confirm_id, approved: true });
+    const deny = document.createElement("button");
+    deny.className = "btn";
+    deny.textContent = "Deny";
+    deny.onclick = () => post({ type: "reply_confirm", confirm_id: s.confirm.confirm_id, approved: false });
+    actEl.append(allow, deny);
+  } else if (s.brain_note) {
+    ticker.classList.add("err");
+    msgEl.textContent = s.brain_note;
+    if (s.brain_note.toLowerCase().includes("api key")) {
+      const kbtn = document.createElement("button");
+      kbtn.className = "btn primary";
+      kbtn.textContent = "Paste Key";
+      kbtn.onclick = () => {
+        onboardingDismissed = false;
+        setDrawer(true, "voice");
+        setTimeout(() => $("k-gemini").focus(), 40);
+      };
+      actEl.append(kbtn);
+    }
+    if (s.billing_fallback_available) {
+      const fb = document.createElement("button");
+      fb.className = "btn";
+      fb.textContent = "Use hydrogen";
+      fb.onclick = () => post({ type: "fallback_hydrogen" });
+      actEl.append(fb);
+    }
+    const dismiss = document.createElement("button");
+    dismiss.className = "btn";
+    dismiss.textContent = "\u00d7";
+    dismiss.onclick = () => post({ type: "dismiss_note" });
+    actEl.append(dismiss);
+  } else if (s.dry_run_pending) {
+    ticker.classList.add("warn");
+    msgEl.innerHTML = `<span class="crumb-cur">Dry run:</span> ${escHtml(s.dry_run_pending)}`;
+    const app = document.createElement("button");
+    app.className = "btn primary";
+    app.textContent = "Execute";
+    app.onclick = () => post({ type: "approve_dry_run" });
+    const disc = document.createElement("button");
+    disc.className = "btn";
+    disc.textContent = "Discard";
+    disc.onclick = () => post({ type: "discard_dry_run" });
+    actEl.append(app, disc);
+  } else if (liveState === "connecting") {
+    ticker.classList.add("warn", "working");
+    const connLbl = activeVendor === "openai"
+      ? "Connecting to OpenAI Realtime..."
+      : ((s.voice_mode === "local_bridge") ? "Starting Local Voice Bridge..." : "Connecting to Gemini Live...");
+    msgEl.innerHTML = `<span class="crumb-cur">${connLbl}</span>`;
+  } else if (steps.length || s.action_ticker) {
+    if (isWorking) ticker.classList.add("working");
+    const crumbs = steps.length ? steps.slice(-4) : [s.action_ticker];
+    msgEl.innerHTML = crumbs.map((label, idx) => {
+      const isLast = idx === crumbs.length - 1;
+      return `<span class="${isLast ? "crumb-cur" : ""}">${escHtml(label)}</span>${isLast ? "" : `<span class="crumb-sep">&rsaquo;</span>`}`;
+    }).join("");
+    if (isWorking) {
+      const hint = document.createElement("span");
+      hint.className = "status-line mono";
+      hint.textContent = "Esc \u00d7 2";
+      actEl.append(hint);
+    }
+  } else if (s.active_watch) {
+    ticker.classList.add("watch");
+    msgEl.innerHTML = `<span class="crumb-cur">Watch:</span> ${escHtml(s.active_watch)}`;
+    const sw = document.createElement("button");
+    sw.className = "btn stop-btn";
+    sw.textContent = "Stop";
+    sw.onclick = () => post({ type: "stop_watch" });
+    actEl.append(sw);
+  } else {
+    ticker.classList.add("hidden");
+  }
+
+  // Transcript feed
+  const txList = $("tx-list");
+  const rows = [...(s.transcripts || [])];
+  if (s.answer && (!rows.length || rows[rows.length - 1].text !== s.answer)) {
+    rows.push({ role: "agent", text: s.answer, is_final: true });
+  }
+  if (rows.length) {
+    txList.innerHTML = rows.map((r) => {
+      const roleCls = r.role === "user" ? "user" : (r.role === "system" ? "system" : (r.role === "error" ? "error" : ""));
+      const roleLbl = r.role === "user" ? "You" : (r.role === "system" ? "System" : (r.role === "error" ? "Error" : "Airfall"));
+      return `
+      <div class="tx-row ${r.is_final === false ? "interim" : ""} ${r.role === "error" ? "error" : ""}">
+        <span class="tx-role ${roleCls}">${roleLbl}</span>
+        <span class="tx-text">${escHtml(r.text)}</span>
+      </div>`;
+    }).join("");
+    txList.parentElement.scrollTop = txList.parentElement.scrollHeight;
+  } else {
+    txList.innerHTML = `<div class="muted">Type or speak any task. Press <span class="mono">Ctrl+Shift+K</span> for Live Voice.</div>`;
+  }
+
+  // Memory, Provider & Voice UI
+  renderMemory(s.memory_playbooks, s.memory_corrections);
+  renderVoices(s.voice_mode || "native_realtime", activeVendor, s.settings && s.settings.live_voice, s.voice_previewing);
+
+  // Provider pills
+  document.querySelectorAll("[data-vendor-pick]").forEach((btn) => {
+    const v = btn.dataset.vendorPick;
+    const isSaved = v === "ollama" || !!kp[VENDOR_KEY_ENV[v]];
+    btn.classList.toggle("saved", isSaved);
+    btn.classList.toggle("active", v === activeVendor);
+  });
+
+  // Form controls
+  populateMics(s.input_devices, s.settings && s.settings.mic_device);
+  if (!settingsDirty && s.settings) {
+    if ($("s-vendor").value !== "auto" || activeVendor === "ollama") {
+      // keep Auto-Detect usable unless switched directly
+    }
+    const uiVendor = $("s-vendor").dataset.manual ? $("s-vendor").value : activeVendor;
+    const isOllama = uiVendor === "ollama" || activeVendor === "ollama";
+    $("k-gemini").classList.toggle("hidden", isOllama);
+    $("s-ollama-url").classList.toggle("hidden", !isOllama);
+    $("s-ollama-url").value = s.settings.ollama_base_url || "http://localhost:11434/v1";
+    $("byok-title").textContent = activeVendor === "ollama" ? "Local Ollama Endpoint" : "API Key (Auto-Detects Provider)";
+    $("save-gemini-btn").textContent = isOllama ? "Check & Use" : "Save & Verify";
+    if (!$("s-vendor").dataset.manual) {
+      $("s-vendor").value = activeVendor;
+    }
+
+    $("s-lang").value = s.settings.language || "auto";
+    populateVendorModels(
+      activeVendor,
+      s.available_models,
+      s.settings.provider,
+      s.settings.fast_provider,
+      s.settings.live_provider
+    );
+    $("s-media-res").value = s.settings.live_media_resolution || "high";
+    $("s-silence").value = String(s.settings.live_silence_ms || 650);
+    $("s-confirm-send").checked = !!s.settings.confirm_before_send;
+    $("s-autopilot").checked = !s.settings.confirmations;
+    $("s-excluded").value = (s.settings.excluded_apps || []).join(", ");
+    $("s-target-app").value = s.settings.private_app || "";
+    $("s-speed").value = s.settings.cursor_speed || "fast";
+    $("s-ptt").value = s.settings.ptt_shortcut || "ctrl+space";
+    $("s-thinking").value = s.settings.thinking_level || "low";
+    $("s-spoken").checked = !!s.settings.spoken_replies;
+    if ($("s-spoken-voice")) $("s-spoken-voice").checked = !!s.settings.spoken_replies;
+    $("s-drawvis").checked = !!s.settings.draw_visible;
+    $("s-login").checked = !!s.settings.launch_at_login;
+  }
+
+  const activeConfigured = activeVendor === "ollama" || !!kp[VENDOR_KEY_ENV[activeVendor]];
+  $("k-gemini-state").textContent = activeVendor === "ollama" ? "Offline Local" : (activeConfigured ? "Configured" : "Missing Key");
+  $("k-gemini-state").style.color = activeConfigured ? "var(--ok)" : "var(--ink-2)";
+  if (s.key_status) {
+    $("ping-out").textContent = s.key_status;
+    $("ping-out").style.color = s.key_status.toLowerCase().includes("invalid") || s.key_status.toLowerCase().includes("required") || s.key_status.toLowerCase().includes("failed") || s.key_status.toLowerCase().includes("not reachable")
+      ? "#fca5a5"
+      : s.key_status.toLowerCase().includes("verified") || s.key_status.toLowerCase().includes("connected")
+        ? "var(--ok)"
+        : "var(--ink-2)";
+  } else if (s.ping_status) {
+    $("ping-out").textContent = s.ping_status;
+  }
+
+  syncWindowHeight();
+}
+
+function saveSettingsFromForm() {
+  if (!snap) return;
+  const vendor = (snap.settings && snap.settings.active_vendor) || "gemini";
+  const customM = $("s-custom-model").value.trim();
+  const prov = ((vendor === "openrouter" || vendor === "ollama") && customM)
+    ? `${vendor}:${customM}`
+    : $("s-provider").value;
+  const dec = vendor === "openai" ? "openai:gpt-6-luna"
+    : vendor === "ollama" ? "local"
+    : `structured:${prov}`;
+  const liveVal = (vendor === "gemini" || vendor === "openai") ? $("s-live").value : `bridge:${prov}`;
+  const excluded = $("s-excluded").value.split(",").map((x) => x.trim()).filter(Boolean);
+  const next = Object.assign({}, snap.settings, {
+    settings_version: 6,
+    active_vendor: vendor,
+    ollama_base_url: $("s-ollama-url").value.trim() || "http://localhost:11434/v1",
+    confirmations: !$("s-autopilot").checked,
+    confirm_before_send: $("s-confirm-send").checked,
+    cursor_speed: $("s-speed").value,
+    private_app: $("s-target-app").value.trim() || null,
+    mic_device: $("s-mic").value || "",
+    language: $("s-lang").value,
+    live_silence_ms: Number($("s-silence").value) || 650,
+    ptt_shortcut: $("s-ptt").value,
+    spoken_replies: $("s-spoken").checked,
+    live_provider: liveVal,
+    live_media_resolution: $("s-media-res").value,
+    provider: prov,
+    fast_provider: $("s-fast").value,
+    thinking_level: $("s-thinking").value,
+    decider: dec,
+    excluded_apps: excluded,
+    draw_visible: $("s-drawvis").checked,
+    launch_at_login: $("s-login").checked,
+    drive_consent: true,
+    onboarding_done: true
+  });
+  settingsDirty = false;
+  post({ type: "save_settings", settings: next });
+}
+
+// Typed JSON IPC Event Bindings
+$("drag-grip").addEventListener("mousedown", (e) => {
+  if (e.button === 0) post({ type: "start_drag" });
+});
+
+$("cmd-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    const val = $("cmd-input").value.trim();
+    if (val) {
+      post({ type: "send_text", text: val });
+      $("cmd-input").value = "";
+    }
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === "d" || e.key === "D")) {
+    e.preventDefault();
+    post({ type: "cycle_mode" });
+  }
+});
+
+$("live-btn").onclick = () => post({ type: "toggle_mic", active: !(snap && snap.live_on) });
+$("stop-btn").onclick = () => {
+  if (snap) {
+    snap.live_on = false;
+    snap.ptt_active = false;
+    snap.mic_testing = false;
+    snap.mic_level = 0;
+    snap.activity = "Idle";
+    snap.active_watch = null;
+  }
+  $("live-btn").classList.remove("live-on");
+  $("stop-btn").classList.add("hidden");
+  updateEqualizer(false, 0);
+  post({ type: "stop_all" });
+};
+$("hide-btn").onclick = () => post({ type: "minimize_window" });
+$("clear-overlay-btn").onclick = () => post({ type: "clear_overlay" });
+$("drawer-btn").onclick = () => setDrawer(!drawerOpen);
+$("model-tag").onclick = () => setDrawer(true, "voice");
+$("mic-test-btn").onclick = () => post({ type: "test_mic", start: !(snap && snap.mic_testing) });
+
+document.querySelectorAll("#mode-seg button").forEach((b) => {
+  b.onclick = () => {
+    const mode = b.dataset.mode;
+    document.querySelectorAll("#mode-seg button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.mode === mode);
+    });
+    if (snap && snap.settings) snap.settings.mode = mode;
+    post({ type: "set_mode", mode });
+  };
+});
+document.querySelectorAll(".tab-btn").forEach((b) => {
+  b.onclick = () => setDrawer(true, b.dataset.pane);
+});
+
+$("mem-refresh-btn").onclick = () => post({ type: "memory_refresh" });
+$("mem-clear-btn").onclick = () => post({ type: "memory_clear" });
+
+$("ob-dismiss-btn").onclick = () => {
+  onboardingDismissed = true;
+  $("onboarding-card").classList.add("hidden");
+};
+$("ob-vendor").onchange = () => {
+  const isOl = $("ob-vendor").value === "ollama";
+  $("ob-key-input").type = isOl ? "text" : "password";
+  $("ob-key-input").placeholder = isOl ? "http://localhost:11434/v1" : "Paste any API key (AIza... / sk-... / sk-ant-... / sk-or-...)";
+  if (isOl && !$("ob-key-input").value.trim()) $("ob-key-input").value = "http://localhost:11434/v1";
+};
+$("ob-key-input").addEventListener("input", () => {
+  if ($("ob-vendor").value !== "ollama") {
+    const det = detectVendorPrefix($("ob-key-input").value);
+    if (det) $("ob-vendor").value = det;
+  }
+});
+$("ob-save-key-btn").onclick = () => {
+  const v = $("ob-vendor").value || "auto";
+  const raw = $("ob-key-input").value.trim();
+  if (v === "ollama") {
+    $("ob-ping-out").textContent = "Checking local Ollama server...";
+    post({ type: "verify_and_configure_key", vendor: "ollama", value: "", base_url: raw || "http://localhost:11434/v1" });
+    return;
+  }
+  if (raw) {
+    $("ob-ping-out").textContent = "Verifying API key...";
+    post({ type: "verify_and_configure_key", vendor: v, value: raw });
+    $("ob-key-input").value = "";
+  }
+};
+$("ob-ping-btn").onclick = () => post({ type: "ping" });
+
+document.querySelectorAll("[data-open-url]").forEach((btn) => {
+  btn.onclick = () => post({ type: "open_external_url", url: btn.dataset.openUrl });
+});
+document.querySelectorAll("[data-use-ollama]").forEach((btn) => {
+  btn.onclick = () => {
+    delete $("s-vendor").dataset.manual;
+    $("ob-ping-out").textContent = "Switching to Local Ollama...";
+    $("ping-out").textContent = "Checking local Ollama server...";
+    post({ type: "verify_and_configure_key", vendor: "ollama", value: "", base_url: $("s-ollama-url").value.trim() || "http://localhost:11434/v1" });
+  };
+});
+
+document.querySelectorAll("[data-vendor-pick]").forEach((btn) => {
+  btn.onclick = () => {
+    delete $("s-vendor").dataset.manual;
+    $("s-vendor").value = btn.dataset.vendorPick;
+    settingsDirty = false;
+    post({ type: "switch_vendor", vendor: btn.dataset.vendorPick, base_url: $("s-ollama-url").value.trim() || null });
+  };
+});
+
+$("s-vendor").onchange = () => {
+  $("s-vendor").dataset.manual = "1";
+  const v = $("s-vendor").value;
+  const isOl = v === "ollama";
+  $("k-gemini").classList.toggle("hidden", isOl);
+  $("s-ollama-url").classList.toggle("hidden", !isOl);
+  $("save-gemini-btn").textContent = isOl ? "Check & Use" : "Save & Verify";
+  if (v !== "auto") {
+    post({ type: "switch_vendor", vendor: v, base_url: $("s-ollama-url").value.trim() || null });
+  }
+};
+$("k-gemini").addEventListener("input", () => {
+  const det = detectVendorPrefix($("k-gemini").value);
+  if (det) {
+    $("s-vendor").dataset.manual = "1";
+    $("s-vendor").value = det;
+    $("k-gemini").classList.remove("hidden");
+    $("s-ollama-url").classList.add("hidden");
+    $("save-gemini-btn").textContent = "Save & Verify";
+  }
+});
+
+$("refresh-models-btn").onclick = () => {
+  const v = (snap && snap.settings && snap.settings.active_vendor) || "gemini";
+  post({ type: "refresh_models", vendor: v, base_url: $("s-ollama-url").value.trim() || null });
+};
+
+$("s-confirm-send").onchange = () => {
+  post({ type: "set_confirm_before_send", enabled: $("s-confirm-send").checked });
+};
+if ($("s-spoken-voice")) {
+  $("s-spoken-voice").onchange = () => {
+    const en = $("s-spoken-voice").checked;
+    $("s-spoken").checked = en;
+    if (snap && snap.settings) snap.settings.spoken_replies = en;
+    post({ type: "set_spoken_replies", enabled: en });
+  };
+}
+$("s-spoken").addEventListener("change", () => {
+  const en = $("s-spoken").checked;
+  if ($("s-spoken-voice")) $("s-spoken-voice").checked = en;
+});
+
+[
+  "s-lang", "s-mic", "s-live", "s-provider", "s-custom-model", "s-fast", "s-media-res", "s-silence",
+  "s-autopilot", "s-excluded", "s-target-app", "s-speed", "s-ptt", "s-thinking",
+  "s-spoken", "s-drawvis", "s-login", "s-ollama-url"
+].forEach((id) => {
+  $(id).addEventListener("change", () => { settingsDirty = true; });
+  $(id).addEventListener("input", () => { settingsDirty = true; });
+});
+
+$("save-voice-models-btn").onclick = saveSettingsFromForm;
+$("save-privacy-btn").onclick = saveSettingsFromForm;
+
+$("save-gemini-btn").onclick = () => {
+  delete $("s-vendor").dataset.manual;
+  const v = $("s-vendor").value || "auto";
+  if (v === "ollama") {
+    $("ping-out").textContent = "Checking local Ollama server...";
+    post({ type: "verify_and_configure_key", vendor: "ollama", value: "", base_url: $("s-ollama-url").value.trim() || "http://localhost:11434/v1" });
+    return;
+  }
+  const val = $("k-gemini").value.trim();
+  $("ping-out").textContent = "Verifying API key...";
+  post({ type: "verify_and_configure_key", vendor: v, value: val });
+  $("k-gemini").value = "";
+};
+$("ping-btn").onclick = () => post({ type: "ping" });
+$("reconnect-btn").onclick = () => post({ type: "reconnect" });
+
+if (window.chrome && window.chrome.webview) {
+  window.chrome.webview.addEventListener("message", (ev) => {
+    if (ev && ev.data) render(ev.data);
+  });
+}
+post({ type: "ready" });
+</script>
+</body>
+</html>

@@ -33,6 +33,7 @@ LIVE_VENDORS = {
     "openai-realtime": "openai",
     "realtime": "openai",
     "openai": "openai",
+    "bridge": "bridge",
     "qwen": "qwen",
     "qwen-omni": "qwen",
     "dashscope": "qwen",

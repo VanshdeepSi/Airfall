@@ -129,6 +129,23 @@ pub fn composite(region: [f64; 4], layers: &[Layer]) -> Bgra {
     out
 }
 
+/// Black out `rect` (in global pixels) inside `img` whose top-left sits at `origin`.
+pub fn mask_rect(img: &mut Bgra, origin: [f64; 2], rect: [f64; 4]) {
+    let local = [rect[0] - origin[0], rect[1] - origin[1], rect[2], rect[3]];
+    let Some([x, y, w, h]) = clamp_rect(local, img.width, img.height) else {
+        return;
+    };
+    for row in y..y + h {
+        let start = (row as usize * img.width as usize + x as usize) * 4;
+        for px in img.data[start..start + w as usize * 4].chunks_exact_mut(4) {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+            px[3] = 255;
+        }
+    }
+}
+
 /// Scale down to at most `max_width` wide (box filter), keeping the aspect.
 pub fn downscale(src: Bgra, max_width: u32) -> Bgra {
     if src.width <= max_width {
