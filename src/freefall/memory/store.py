@@ -42,6 +42,86 @@ def _norm_app(app_id: str | None) -> str:
     return s or "desktop"
 
 
+_STOPWORDS = frozenset(
+    {
+        "the", "a", "an", "to", "in", "on", "of", "for", "with", "at", "by", "from",
+        "and", "or", "is", "are", "be", "it", "this", "that", "please", "can", "you",
+        "me", "my", "do", "does", "just", "now", "then", "into", "onto", "up", "down",
+    }
+)
+
+_COMMON_UNIVERSAL_HOTKEYS = frozenset(
+    {
+        "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+a",
+        "return", "enter", "escape", "esc", "backspace", "tab", "space",
+    }
+)
+
+
+def normalize_intent_signature(text: str) -> str:
+    """Normalize a goal/intent string into a compact deterministic token signature."""
+    raw = (text or "").strip().lower()
+    if not raw:
+        return ""
+    tokens = re.findall(r"[a-z0-9]+", raw)
+    filtered: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        if len(tok) < 2 and not tok.isdigit():
+            continue
+        if tok in _STOPWORDS or tok in seen:
+            continue
+        seen.add(tok)
+        filtered.append(tok)
+        if len(filtered) >= 6:
+            break
+    return " ".join(sorted(filtered))
+
+
+def normalize_hotkey(hotkey: str | list[str] | tuple[str, ...] | None) -> str:
+    if not hotkey:
+        return ""
+    if isinstance(hotkey, str):
+        parts = [p.strip().lower() for p in re.split(r"[+\s]+", hotkey) if p.strip()]
+    else:
+        parts = [str(p).strip().lower() for p in hotkey if str(p).strip()]
+    aliases = {"control": "ctrl", "command": "cmd", "enter": "return", "esc": "escape"}
+    normed = [aliases.get(p, p) for p in parts]
+    mods = sorted(p for p in normed if p in {"ctrl", "alt", "shift", "win", "meta", "cmd"})
+    rest = [p for p in normed if p not in {"ctrl", "alt", "shift", "win", "meta", "cmd"}]
+    return "+".join(mods + rest)
+
+
+def _intents_match(rule_sig: str, active_intent: str) -> bool:
+    """Strict intent scoping (Guardrail #2): prevent cross-task over-blocking."""
+    rs = normalize_intent_signature(rule_sig)
+    ai = normalize_intent_signature(active_intent)
+    if not rs or not ai:
+        return False
+    if rs == ai or rs in ai or ai in rs:
+        return True
+    rt = set(rs.split())
+    at = set(ai.split())
+    if not rt or not at:
+        return False
+    overlap = len(rt & at)
+    return overlap >= 1 and (overlap / min(len(rt), len(at))) >= 0.5
+
+
+def _slugify(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (name or "skill").strip().lower()).strip("-")
+    return s[:64] or "skill"
+
+
+@dataclass
+class FirewallDecision:
+    blocked: bool
+    rule_id: int | None = None
+    reason: str = ""
+    correct_strategy: dict[str, Any] | None = None
+    user_note: str = ""
+
+
 @dataclass
 class AttemptEntry:
     ts: float
@@ -51,8 +131,15 @@ class AttemptEntry:
     element_id: int | None = None
     coords: tuple[float, float] | None = None
     target_label: str = ""
-    outcome: str = "OK"  # OK | NO_CHANGE | WRONG_TARGET | ERROR
+    outcome: str = "OK"  # OK | NO_CHANGE | WRONG_TARGET | REJECTED | ERROR
     user_feedback: str = ""
+    uia_id: str = ""
+    uia_name: str = ""
+    control_type: str = ""
+    rel_coords: tuple[float, float] | None = None
+    window_class: str = ""
+    intent_signature: str = ""
+    hotkey: str = ""
 
 
 class AttemptLog:
@@ -63,6 +150,7 @@ class AttemptLog:
     def __init__(self) -> None:
         self.entries: list[AttemptEntry] = []
         self.constraints: list[str] = []
+        self.pending_rejection: AttemptEntry | None = None
 
     def record(
         self,
@@ -75,6 +163,13 @@ class AttemptLog:
         target_label: str = "",
         outcome: str = "OK",
         user_feedback: str = "",
+        uia_id: str = "",
+        uia_name: str = "",
+        control_type: str = "",
+        rel_coords: tuple[float, float] | None = None,
+        window_class: str = "",
+        intent_signature: str = "",
+        hotkey: str = "",
     ) -> AttemptEntry:
         entry = AttemptEntry(
             ts=time.monotonic(),
@@ -86,9 +181,16 @@ class AttemptLog:
             target_label=(target_label or "")[:100],
             outcome=outcome.upper(),
             user_feedback=user_feedback,
+            uia_id=(uia_id or "")[:120],
+            uia_name=(uia_name or "")[:160],
+            control_type=(control_type or "")[:60],
+            rel_coords=rel_coords,
+            window_class=(window_class or "")[:120],
+            intent_signature=normalize_intent_signature(intent_signature),
+            hotkey=normalize_hotkey(hotkey),
         )
         self.entries.append(entry)
-        if entry.outcome in {"NO_CHANGE", "WRONG_TARGET"}:
+        if entry.outcome in {"NO_CHANGE", "WRONG_TARGET", "REJECTED"}:
             what = f"element #{element_id}" if element_id is not None else f"coords {coords}"
             note = f"In {entry.app_id}: DO NOT repeat `{action}` on {what}"
             if target_label:
@@ -105,9 +207,13 @@ class AttemptLog:
         for entry in reversed(self.entries):
             if norm and entry.app_id != norm:
                 continue
-            if entry.action in {"click", "double_click", "click_element", "type_into_element", "type"}:
-                entry.outcome = "WRONG_TARGET"
+            if entry.action in {
+                "click", "double_click", "right_click", "click_element",
+                "click_text", "type_into_element", "type", "hotkey", "scroll",
+            }:
+                entry.outcome = "REJECTED"
                 entry.user_feedback = feedback.strip()
+                self.pending_rejection = entry
                 what = f"element #{entry.element_id}" if entry.element_id is not None else f"coords {entry.coords}"
                 note = f"In {entry.app_id}: NEVER repeat `{entry.action}` on {what}"
                 if entry.target_label:
@@ -117,6 +223,15 @@ class AttemptLog:
                     self.constraints.append(note)
                 return entry
         return None
+
+    def mark_last_rejected(self, feedback: str, *, app_id: str | None = None) -> AttemptEntry | None:
+        """Alias that explicitly records the last mutating step as REJECTED for pairing."""
+        return self.mark_last_feedback(feedback, app_id=app_id)
+
+    def consume_pending_rejection(self) -> AttemptEntry | None:
+        entry = self.pending_rejection
+        self.pending_rejection = None
+        return entry
 
     def is_blocked(
         self,
@@ -128,7 +243,7 @@ class AttemptLog:
         """Return a block reason string if identical target already failed/was rejected."""
         norm = _norm_app(app_id)
         for entry in reversed(self.entries):
-            if entry.app_id != norm or entry.outcome not in {"NO_CHANGE", "WRONG_TARGET"}:
+            if entry.app_id != norm or entry.outcome not in {"NO_CHANGE", "WRONG_TARGET", "REJECTED"}:
                 continue
             if element_id is not None and entry.element_id == element_id:
                 return f"blocked_retry: element #{element_id} failed earlier ({entry.outcome}: {entry.user_feedback or entry.target_label})"
@@ -151,6 +266,7 @@ class AttemptLog:
     def clear(self) -> None:
         self.entries.clear()
         self.constraints.clear()
+        self.pending_rejection = None
 
 
 class MemoryStore:
@@ -194,6 +310,36 @@ class MemoryStore:
                     value TEXT NOT NULL,
                     updated_at REAL NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS mistake_rules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    app_process TEXT NOT NULL,
+                    window_class TEXT NOT NULL DEFAULT '',
+                    intent_signature TEXT NOT NULL DEFAULT '',
+                    blocked_uia_id TEXT NOT NULL DEFAULT '',
+                    blocked_uia_name TEXT NOT NULL DEFAULT '',
+                    blocked_control_type TEXT NOT NULL DEFAULT '',
+                    blocked_rel_x REAL,
+                    blocked_rel_y REAL,
+                    blocked_hotkey TEXT NOT NULL DEFAULT '',
+                    correct_strategy_json TEXT NOT NULL DEFAULT '',
+                    user_note TEXT NOT NULL DEFAULT '',
+                    hit_count INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_mistake_rules_app ON mistake_rules(app_process);
+
+                CREATE TABLE IF NOT EXISTS learned_skills (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    trigger_phrases_json TEXT NOT NULL DEFAULT '[]',
+                    app_process TEXT NOT NULL DEFAULT 'desktop',
+                    steps_json TEXT NOT NULL DEFAULT '[]',
+                    verified_runs INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_learned_skills_app ON learned_skills(app_process);
                 """
             )
             self._conn.commit()
@@ -392,7 +538,404 @@ class MemoryStore:
                     "SELECT * FROM learned_corrections ORDER BY pinned DESC, created_at DESC LIMIT 80"
                 ).fetchall()
             ]
-        return {"playbooks": playbooks, "corrections": corrections}
+        return {
+            "playbooks": playbooks,
+            "corrections": corrections,
+            "mistake_rules": self.list_mistake_rules(),
+            "skills": self.list_learned_skills(),
+        }
+
+    # ------------------------------------------------- Mistake Firewall Rules
+    def record_mistake_rule(
+        self,
+        *,
+        app_process: str,
+        window_class: str = "",
+        intent_signature: str = "",
+        blocked_uia_id: str = "",
+        blocked_uia_name: str = "",
+        blocked_control_type: str = "",
+        blocked_rel_x: float | None = None,
+        blocked_rel_y: float | None = None,
+        blocked_hotkey: str = "",
+        correct_strategy: dict[str, Any] | None = None,
+        user_note: str = "",
+    ) -> int:
+        norm_app = _norm_app(app_process)
+        sig = normalize_intent_signature(intent_signature)
+        uid = (blocked_uia_id or "").strip()[:160]
+        uname = (blocked_uia_name or "").strip()[:200]
+        uct = (blocked_control_type or "").strip()[:80]
+        uhk = normalize_hotkey(blocked_hotkey)
+        note = " ".join((user_note or "").split())[:300]
+        strat_j = json.dumps(correct_strategy, ensure_ascii=False) if correct_strategy else ""
+        now = time.time()
+
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT id FROM mistake_rules
+                WHERE app_process = ?
+                  AND intent_signature = ?
+                  AND lower(blocked_uia_id) = lower(?)
+                  AND lower(blocked_uia_name) = lower(?)
+                  AND blocked_hotkey = ?
+                  AND (
+                    (blocked_rel_x IS NULL AND ? IS NULL)
+                    OR (blocked_rel_x IS NOT NULL AND ? IS NOT NULL
+                        AND ABS(blocked_rel_x - ?) < 0.015 AND ABS(blocked_rel_y - ?) < 0.015)
+                  )
+                LIMIT 1
+                """,
+                (
+                    norm_app,
+                    sig,
+                    uid,
+                    uname,
+                    uhk,
+                    blocked_rel_x,
+                    blocked_rel_x,
+                    blocked_rel_x if blocked_rel_x is not None else 0.0,
+                    blocked_rel_y if blocked_rel_y is not None else 0.0,
+                ),
+            ).fetchone()
+            if row is not None:
+                rid = int(row["id"])
+                self._conn.execute(
+                    """
+                    UPDATE mistake_rules
+                    SET window_class = COALESCE(NULLIF(?, ''), window_class),
+                        blocked_control_type = COALESCE(NULLIF(?, ''), blocked_control_type),
+                        correct_strategy_json = COALESCE(NULLIF(?, ''), correct_strategy_json),
+                        user_note = COALESCE(NULLIF(?, ''), user_note),
+                        created_at = ?
+                    WHERE id = ?
+                    """,
+                    (window_class, uct, strat_j, note, now, rid),
+                )
+                self._conn.commit()
+                return rid
+            cur = self._conn.execute(
+                """
+                INSERT INTO mistake_rules(
+                    app_process, window_class, intent_signature,
+                    blocked_uia_id, blocked_uia_name, blocked_control_type,
+                    blocked_rel_x, blocked_rel_y, blocked_hotkey,
+                    correct_strategy_json, user_note, hit_count, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    norm_app,
+                    (window_class or "")[:120],
+                    sig,
+                    uid,
+                    uname,
+                    uct,
+                    blocked_rel_x,
+                    blocked_rel_y,
+                    uhk,
+                    strat_j,
+                    note,
+                    now,
+                ),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def _row_to_mistake_rule(self, r: sqlite3.Row) -> dict[str, Any]:
+        strat = None
+        raw_s = r["correct_strategy_json"]
+        if raw_s:
+            try:
+                strat = json.loads(raw_s)
+            except Exception:
+                strat = None
+        return {
+            "id": int(r["id"]),
+            "app_process": r["app_process"],
+            "window_class": r["window_class"],
+            "intent_signature": r["intent_signature"],
+            "blocked_uia_id": r["blocked_uia_id"],
+            "blocked_uia_name": r["blocked_uia_name"],
+            "blocked_control_type": r["blocked_control_type"],
+            "blocked_rel_x": r["blocked_rel_x"],
+            "blocked_rel_y": r["blocked_rel_y"],
+            "blocked_hotkey": r["blocked_hotkey"],
+            "correct_strategy": strat,
+            "user_note": r["user_note"],
+            "hit_count": int(r["hit_count"]),
+            "created_at": float(r["created_at"]),
+        }
+
+    def list_mistake_rules(self, app_process: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if app_process is not None:
+                norm = _norm_app(app_process)
+                rows = self._conn.execute(
+                    "SELECT * FROM mistake_rules WHERE app_process = ? ORDER BY created_at DESC LIMIT 120",
+                    (norm,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM mistake_rules ORDER BY hit_count DESC, created_at DESC LIMIT 120"
+                ).fetchall()
+        return [self._row_to_mistake_rule(r) for r in rows]
+
+    def increment_mistake_hit(self, rule_id: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE mistake_rules SET hit_count = hit_count + 1 WHERE id = ?",
+                (int(rule_id),),
+            )
+            self._conn.commit()
+
+    def update_mistake_rule(
+        self,
+        rule_id: int,
+        *,
+        user_note: str | None = None,
+        correct_strategy: dict[str, Any] | None = None,
+    ) -> bool:
+        sets: list[str] = []
+        params: list[Any] = []
+        if user_note is not None:
+            sets.append("user_note = ?")
+            params.append(" ".join(user_note.split())[:300])
+        if correct_strategy is not None:
+            sets.append("correct_strategy_json = ?")
+            params.append(json.dumps(correct_strategy, ensure_ascii=False))
+        if not sets:
+            return False
+        params.append(int(rule_id))
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE mistake_rules SET {', '.join(sets)} WHERE id = ?",
+                tuple(params),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def delete_mistake_rule(self, rule_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM mistake_rules WHERE id = ?", (int(rule_id),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    # --------------------------------------------------------- Learned Skills
+    def save_learned_skill(
+        self,
+        *,
+        name: str,
+        app_process: str,
+        steps: list[dict[str, Any]],
+        trigger_phrases: list[str] | None = None,
+    ) -> int:
+        clean_name = " ".join((name or "").split())[:120] or "Unnamed Skill"
+        norm_app = _norm_app(app_process)
+        triggers = [
+            " ".join(str(t).split())[:160]
+            for t in (trigger_phrases or [clean_name])
+            if str(t).strip()
+        ]
+        if clean_name not in triggers:
+            triggers.insert(0, clean_name)
+        steps_j = json.dumps(list(steps), ensure_ascii=False)
+        triggers_j = json.dumps(triggers, ensure_ascii=False)
+        now = time.time()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id FROM learned_skills WHERE lower(name) = lower(?) AND app_process = ?",
+                (clean_name, norm_app),
+            ).fetchone()
+            if row is not None:
+                sid = int(row["id"])
+                self._conn.execute(
+                    """
+                    UPDATE learned_skills
+                    SET trigger_phrases_json = ?, steps_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (triggers_j, steps_j, now, sid),
+                )
+                self._conn.commit()
+                return sid
+            cur = self._conn.execute(
+                """
+                INSERT INTO learned_skills(name, trigger_phrases_json, app_process, steps_json, verified_runs, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 0, ?, ?)
+                """,
+                (clean_name, triggers_j, norm_app, steps_j, now, now),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def _row_to_skill(self, r: sqlite3.Row) -> dict[str, Any]:
+        try:
+            triggers = json.loads(r["trigger_phrases_json"])
+        except Exception:
+            triggers = []
+        try:
+            steps = json.loads(r["steps_json"])
+        except Exception:
+            steps = []
+        return {
+            "id": int(r["id"]),
+            "name": r["name"],
+            "trigger_phrases": triggers if isinstance(triggers, list) else [],
+            "app_process": r["app_process"],
+            "steps": steps if isinstance(steps, list) else [],
+            "verified_runs": int(r["verified_runs"]),
+            "created_at": float(r["created_at"]),
+            "updated_at": float(r["updated_at"]),
+        }
+
+    def get_learned_skill(self, skill_id_or_name: int | str) -> dict[str, Any] | None:
+        with self._lock:
+            if isinstance(skill_id_or_name, int) or (
+                isinstance(skill_id_or_name, str) and skill_id_or_name.strip().isdigit()
+            ):
+                row = self._conn.execute(
+                    "SELECT * FROM learned_skills WHERE id = ?",
+                    (int(skill_id_or_name),),
+                ).fetchone()
+            else:
+                needle = " ".join(str(skill_id_or_name).split()).strip()
+                row = self._conn.execute(
+                    "SELECT * FROM learned_skills WHERE lower(name) = lower(?) ORDER BY updated_at DESC LIMIT 1",
+                    (needle,),
+                ).fetchone()
+        return self._row_to_skill(row) if row is not None else None
+
+    def list_learned_skills(self, app_process: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if app_process is not None:
+                norm = _norm_app(app_process)
+                rows = self._conn.execute(
+                    "SELECT * FROM learned_skills WHERE app_process = ? OR app_process = 'desktop' ORDER BY (app_process = ?) DESC, verified_runs DESC, updated_at DESC LIMIT 100",
+                    (norm, norm),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM learned_skills ORDER BY verified_runs DESC, updated_at DESC LIMIT 100"
+                ).fetchall()
+        return [self._row_to_skill(r) for r in rows]
+
+    def match_learned_skill(self, app_process: str, goal: str) -> dict[str, Any] | None:
+        goal_sig = normalize_intent_signature(goal)
+        if not goal_sig:
+            return None
+        goal_tokens = set(goal_sig.split())
+        goal_lower = " ".join((goal or "").lower().split())
+        skills = self.list_learned_skills(app_process)
+        best: tuple[float, dict[str, Any]] | None = None
+        for sk in skills:
+            candidates = [sk["name"], *(sk.get("trigger_phrases") or [])]
+            for phrase in candidates:
+                p_low = " ".join(str(phrase).lower().split())
+                if not p_low:
+                    continue
+                if p_low == goal_lower or (len(p_low) >= 4 and p_low in goal_lower):
+                    score = 1.0
+                else:
+                    p_tokens = set(normalize_intent_signature(p_low).split())
+                    if not p_tokens:
+                        continue
+                    overlap = len(goal_tokens & p_tokens)
+                    if overlap == 0:
+                        continue
+                    score = overlap / max(1, len(p_tokens))
+                    if score < 0.66:
+                        continue
+                if sk["app_process"] == _norm_app(app_process):
+                    score += 0.1
+                if best is None or score > best[0]:
+                    best = (score, sk)
+        return best[1] if best is not None else None
+
+    def update_learned_skill_steps(
+        self,
+        skill_id: int,
+        steps: list[dict[str, Any]],
+        *,
+        increment_runs: bool = False,
+    ) -> bool:
+        now = time.time()
+        steps_j = json.dumps(list(steps), ensure_ascii=False)
+        with self._lock:
+            if increment_runs:
+                cur = self._conn.execute(
+                    "UPDATE learned_skills SET steps_json = ?, verified_runs = verified_runs + 1, updated_at = ? WHERE id = ?",
+                    (steps_j, now, int(skill_id)),
+                )
+            else:
+                cur = self._conn.execute(
+                    "UPDATE learned_skills SET steps_json = ?, updated_at = ? WHERE id = ?",
+                    (steps_j, now, int(skill_id)),
+                )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def increment_skill_runs(self, skill_id: int) -> bool:
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE learned_skills SET verified_runs = verified_runs + 1, updated_at = ? WHERE id = ?",
+                (now, int(skill_id)),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def delete_learned_skill(self, skill_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM learned_skills WHERE id = ?", (int(skill_id),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def export_skill_airfall(self, skill_id: int) -> dict[str, Any]:
+        skill = self.get_learned_skill(skill_id)
+        if skill is None:
+            raise KeyError(f"skill #{skill_id} not found")
+        payload = {
+            "format": "airfall-skill",
+            "version": 1,
+            "skill": {
+                "name": skill["name"],
+                "trigger_phrases": skill["trigger_phrases"],
+                "app_process": skill["app_process"],
+                "steps": skill["steps"],
+                "verified_runs": skill["verified_runs"],
+            },
+        }
+        return {
+            "filename": f"{_slugify(skill['name'])}.airfall",
+            "json": json.dumps(payload, indent=2, ensure_ascii=False),
+            "skill": skill,
+        }
+
+    def import_skill_airfall(self, raw_json: str) -> dict[str, Any]:
+        data = json.loads(raw_json)
+        if not isinstance(data, dict) or data.get("format") != "airfall-skill":
+            raise ValueError("Invalid .airfall skill file: expected format='airfall-skill'")
+        skill = data.get("skill")
+        if not isinstance(skill, dict):
+            raise ValueError("Invalid .airfall skill file: missing 'skill' object")
+        name = str(skill.get("name") or "").strip()
+        steps = skill.get("steps")
+        if not name or not isinstance(steps, list) or not steps:
+            raise ValueError("Invalid .airfall skill file: 'name' and non-empty 'steps' required")
+        triggers = skill.get("trigger_phrases")
+        if not isinstance(triggers, list):
+            triggers = [name]
+        app_process = str(skill.get("app_process") or "desktop")
+        sid = self.save_learned_skill(
+            name=name,
+            app_process=app_process,
+            steps=[s for s in steps if isinstance(s, dict)],
+            trigger_phrases=[str(t) for t in triggers if str(t).strip()],
+        )
+        saved = self.get_learned_skill(sid)
+        assert saved is not None
+        return saved
 
     def pin_item(self, kind: str, item_id: int, pinned: bool) -> bool:
         table = "app_playbooks" if kind == "playbook" else "learned_corrections"
@@ -405,6 +948,8 @@ class MemoryStore:
         clean = " ".join((text or "").split())[:300]
         if not clean:
             return False
+        if kind == "mistake_rule":
+            return self.update_mistake_rule(item_id, user_note=clean)
         now = time.time()
         with self._lock:
             if kind == "playbook":
@@ -421,6 +966,10 @@ class MemoryStore:
             return cur.rowcount > 0
 
     def delete_item(self, kind: str, item_id: int) -> bool:
+        if kind == "mistake_rule":
+            return self.delete_mistake_rule(item_id)
+        if kind == "skill":
+            return self.delete_learned_skill(item_id)
         table = "app_playbooks" if kind == "playbook" else "learned_corrections"
         with self._lock:
             cur = self._conn.execute(f"DELETE FROM {table} WHERE id = ?", (int(item_id),))
@@ -431,6 +980,8 @@ class MemoryStore:
         with self._lock:
             self._conn.execute("DELETE FROM app_playbooks")
             self._conn.execute("DELETE FROM learned_corrections")
+            self._conn.execute("DELETE FROM mistake_rules")
+            self._conn.execute("DELETE FROM learned_skills")
             self._conn.commit()
 
     async def distill_outcome(
@@ -489,3 +1040,106 @@ class MemoryStore:
                 verified_steps=steps,
                 uia_selectors=selectors,
             )
+
+
+class MistakeFirewall:
+    """Deterministic code-level pre-execution gate backed by `mistake_rules`."""
+
+    REL_PX_TOLERANCE = 28.0
+    REL_NORM_TOLERANCE = 0.028
+
+    def __init__(self, store: MemoryStore) -> None:
+        self.store = store
+
+    def check(
+        self,
+        app_process: str,
+        active_intent: str,
+        proposed_target: dict[str, Any],
+        *,
+        window_rect: tuple[int, int, int, int] | list[int] | None = None,
+    ) -> FirewallDecision:
+        norm_app = _norm_app(app_process)
+        # Guardrail #2: require a non-empty active intent so rules never over-block unrelated tasks.
+        if not normalize_intent_signature(active_intent):
+            return FirewallDecision(blocked=False)
+
+        rules = self.store.list_mistake_rules(norm_app)
+        if not rules:
+            return FirewallDecision(blocked=False)
+
+        p_uia_id = str(proposed_target.get("uia_id") or "").strip().lower()
+        p_uia_name = str(proposed_target.get("uia_name") or "").strip().lower()
+        p_ct = str(proposed_target.get("control_type") or "").strip().lower()
+        p_hotkey = normalize_hotkey(proposed_target.get("hotkey"))
+
+        rel_x = proposed_target.get("rel_x")
+        rel_y = proposed_target.get("rel_y")
+        wx = wy = ww = wh = 0.0
+        if window_rect and len(window_rect) == 4:
+            wx, wy, ww, wh = (float(window_rect[0]), float(window_rect[1]), float(window_rect[2]), float(window_rect[3]))
+        if (rel_x is None or rel_y is None) and ww > 0 and wh > 0:
+            px = proposed_target.get("phys_x")
+            py = proposed_target.get("phys_y")
+            if px is not None and py is not None:
+                rel_x = (float(px) - wx) / ww
+                rel_y = (float(py) - wy) / wh
+
+        for rule in rules:
+            rule_sig = str(rule.get("intent_signature") or "")
+            if not rule_sig or not _intents_match(rule_sig, active_intent):
+                continue
+
+            b_id = str(rule.get("blocked_uia_id") or "").strip().lower()
+            b_name = str(rule.get("blocked_uia_name") or "").strip().lower()
+            b_ct = str(rule.get("blocked_control_type") or "").strip().lower()
+            b_hk = normalize_hotkey(rule.get("blocked_hotkey"))
+            b_rx = rule.get("blocked_rel_x")
+            b_ry = rule.get("blocked_rel_y")
+
+            matched_reason = ""
+            if b_hk and p_hotkey and b_hk == p_hotkey:
+                # Guardrail #2: common universal shortcuts only blocked when app + intent strictly match (already checked above).
+                if p_hotkey in _COMMON_UNIVERSAL_HOTKEYS and not _intents_match(rule_sig, active_intent):
+                    continue
+                matched_reason = f"blocked hotkey '{b_hk}' for intent '{rule_sig}'"
+            elif b_id and p_uia_id and b_id == p_uia_id:
+                matched_reason = f"blocked UIA id '{rule['blocked_uia_id']}' for intent '{rule_sig}'"
+            elif b_name and p_uia_name and b_name == p_uia_name and (not b_ct or not p_ct or b_ct == p_ct):
+                matched_reason = f"blocked UIA name '{rule['blocked_uia_name']}' for intent '{rule_sig}'"
+            elif b_rx is not None and b_ry is not None and rel_x is not None and rel_y is not None:
+                if ww > 0 and wh > 0:
+                    px_dist = math.hypot((float(rel_x) - float(b_rx)) * ww, (float(rel_y) - float(b_ry)) * wh)
+                    if px_dist <= self.REL_PX_TOLERANCE:
+                        matched_reason = (
+                            f"blocked relative position within {px_dist:.0f}px "
+                            f"(limit {int(self.REL_PX_TOLERANCE)}px) for intent '{rule_sig}'"
+                        )
+                else:
+                    ndist = math.hypot(float(rel_x) - float(b_rx), float(rel_y) - float(b_ry))
+                    if ndist <= self.REL_NORM_TOLERANCE:
+                        matched_reason = f"blocked normalized position ({ndist:.3f}) for intent '{rule_sig}'"
+
+            if matched_reason:
+                self.store.increment_mistake_hit(int(rule["id"]))
+                return FirewallDecision(
+                    blocked=True,
+                    rule_id=int(rule["id"]),
+                    reason=matched_reason,
+                    correct_strategy=rule.get("correct_strategy"),
+                    user_note=str(rule.get("user_note") or ""),
+                )
+
+        return FirewallDecision(blocked=False)
+
+    def record_rule(self, **kwargs: Any) -> int:
+        return self.store.record_mistake_rule(**kwargs)
+
+    def list_rules(self, app_process: str | None = None) -> list[dict[str, Any]]:
+        return self.store.list_mistake_rules(app_process)
+
+    def update_rule(self, rule_id: int, **kwargs: Any) -> bool:
+        return self.store.update_mistake_rule(rule_id, **kwargs)
+
+    def delete_rule(self, rule_id: int) -> bool:
+        return self.store.delete_mistake_rule(rule_id)

@@ -507,7 +507,7 @@ def test_memory_db_crud_and_voice_hot_reconnect(tmp_path):
     assert mem2.pin_item("rule", cid, True) is True
     assert mem2.delete_item("rule", cid) is True
     mem2.clear_all()
-    assert mem2.list_all() == {"playbooks": [], "corrections": []}
+    assert mem2.list_all() == {"playbooks": [], "corrections": [], "mistake_rules": [], "skills": []}
     mem2.close()
 
     # Voice setup payload + hot-reconnect via Session.call("voice_set")

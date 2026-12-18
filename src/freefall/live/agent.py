@@ -39,7 +39,9 @@ from ..commands import (
     quote,
 )
 from ..decide.base import Question
-from ..memory import AttemptLog, MemoryStore
+from ..memory import AttemptLog, MemoryStore, MistakeFirewall, normalize_hotkey, normalize_intent_signature
+from .navigation import UniversalNavigator
+from .skills import compile_demonstration, replay_learned_skill
 from ..open_links import instant_link, link_error
 from ..providers.base import Message
 from ..types import Frame, ToolSpec
@@ -72,8 +74,16 @@ Zero-Miss Precision Targeting & Multi-Selection:
 - Before typing or editing inside an app tab, doc, or chat, verify the active window title and top header match the requested target.
 - NEVER invent clicks in left Navigation Sidebars (`Home`, `Gallery`, `Quick Access`) when selecting files/PDFs in Explorer — use `region="main"`.
 
-Zero-Lag Smart Scrolling (`scroll_to_target`):
-- When asked to scroll to a topic, heading, section, chart, or message in Chrome/Edge/PDFs/Word/VS Code/Gemini, IMMEDIATELY call `scroll_to_target(goal="...")` (tries instant Ctrl+F jump + continuous 65% viewport chunk & local WinRT OCR scrolling).
+Zero-Lag Universal Navigation & Precision Scrolling (`navigate_to_target` / `scroll_to_target`):
+- For PowerPoint/WPS slide jumps ("slide 30", "30th slide", "last slide", "next 5 slides"), PDF/Word/Excel/VS Code page/line/cell jumps, OR scrolling to any heading/section/item, IMMEDIATELY call `navigate_to_target(goal="...")` (tries <50ms native COM / UIA jump first, then pane-targeted UIA `ScrollPattern` + local WinRT OCR with stuck-scroll recovery).
+
+Mistake Firewall & Verbal Corrections (`record_correction`):
+- Whenever the user says "no", "wrong", "not that", "don't do that again", or "do it like this instead", press `escape` if safe and IMMEDIATELY call `record_correction(mistake_summary=..., rule_text=..., preferred_action=...)` so Airfall blocks that mistake permanently in code across future sessions.
+
+Teach-by-Demonstration ("Watch Me Do It"):
+- Whenever the user says "watch how I do this", "learn this workflow", or "do it like this — watch me", call `start_learning()`.
+- When they finish and say "done, save this as <name>", call `stop_learning(skill_name=..., save=True)`.
+- To replay a taught skill, call `run_learned_skill(name_or_id=...)`.
 
 Real-Time 60fps Overlays & Live Trackers:
 - Whenever asked to track a person/head/face (`"put brackets on my head"`, `"follow my face"`), count fingers live (`"open camera and overlay fingers"`), or monitor any changing value on screen (`"watch this download"`), open the app if needed and IMMEDIATELY call `bind_live_tracker(overlay_id=..., tracker_type="face_head"|"finger_count"|"semantic_watch", options=...)`. Keep overlay visuals clean — never add internal style labels like "Solid Fill Head".
@@ -110,9 +120,11 @@ _MUTATING_TOOLS = frozenset(
         "scroll",
         "scroll_until",
         "scroll_to_target",
+        "navigate_to_target",
         "select_items",
         "hotkey",
         "type_text",
+        "run_learned_skill",
     }
 )
 
@@ -377,6 +389,75 @@ TOOLS = [
                 "press_enter": {"type": "boolean"},
             },
             "required": ["element_id", "text"],
+        },
+    ),
+    ToolSpec(
+        "navigate_to_target",
+        "3-tier universal navigation: instant PowerPoint/WPS slide jumps (COM/UIA), PDF/Word/Excel/VS Code page/line/cell jumps, Ctrl+F, or adaptive UIA ScrollPattern + WinRT OCR scrolling up to 60 jumps with stuck recovery.",
+        {
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "description": "Slide, page, line, cell, heading, or scroll target (e.g. '30th slide', 'page 12', 'Pricing')."},
+                "direction": {"type": "string", "enum": ["down", "up", "left", "right"]},
+                "max_steps": {"type": "integer", "description": "Max adaptive jumps (1-60, default 60)."},
+                "target": {"type": "string"},
+                "use_find": {"type": "boolean"},
+            },
+            "required": ["goal"],
+        },
+    ),
+    ToolSpec(
+        "record_correction",
+        "Permanently record a user correction into the code-level Mistake Firewall so the mistake is physically blocked on future attempts.",
+        {
+            "type": "object",
+            "properties": {
+                "mistake_summary": {"type": "string", "description": "Short summary of the wrong action/target."},
+                "rule_text": {"type": "string", "description": "Concise permanent rule to enforce."},
+                "preferred_action": {
+                    "type": "object",
+                    "description": "Optional verified replacement strategy JSON (e.g. {'action':'click_text','query':'...'} or {'action':'hotkey','keys':['ctrl','g']}).",
+                },
+            },
+            "required": ["mistake_summary", "rule_text"],
+        },
+    ),
+    ToolSpec(
+        "start_learning",
+        "Start 'Watch Me Do It' Teach-by-Demonstration capture of user clicks, UIA selectors, typing, and hotkeys.",
+        {
+            "type": "object",
+            "properties": {
+                "skill_hint": {"type": "string", "description": "Optional hint for the workflow being taught."},
+            },
+        },
+    ),
+    ToolSpec(
+        "stop_learning",
+        "Stop Teach-by-Demonstration recording, compile parameterized UIA-anchored steps, and save to memory.db.",
+        {
+            "type": "object",
+            "properties": {
+                "skill_name": {"type": "string", "description": "Name to save the learned skill under."},
+                "trigger_phrases": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional voice/text phrases that trigger this skill.",
+                },
+                "save": {"type": "boolean", "description": "Save compiled skill to memory.db (default true)."},
+            },
+        },
+    ),
+    ToolSpec(
+        "run_learned_skill",
+        "Replay a saved Teach-by-Demonstration skill by ID or name, adapting cleanly to moved/resized windows.",
+        {
+            "type": "object",
+            "properties": {
+                "name_or_id": {"type": "string", "description": "Skill name or numeric ID."},
+                "params": {"type": "object", "description": "Optional template parameter substitutions."},
+            },
+            "required": ["name_or_id"],
         },
     ),
     ToolSpec(
@@ -833,7 +914,10 @@ class LiveAgent:
         self._last_ctx_t: float = 0.0
         self.shell = ShellClient()
         self.attempt_log = getattr(session, "attempt_log", None) or AttemptLog()
-        self.memory = getattr(session, "memory", None) or MemoryStore()
+        _s_mem = getattr(session, "memory", None)
+        self.memory = _s_mem if isinstance(_s_mem, MemoryStore) else (getattr(session, "memory_store", None) or MemoryStore())
+        self.firewall = MistakeFirewall(self.memory)
+        self.navigator = UniversalNavigator(self)
         self.grounder3 = Grounder3Tier(
             session,
             self.shell,
@@ -1200,6 +1284,11 @@ class LiveAgent:
             "scroll": self.tool_scroll,
             "scroll_to_target": self.tool_scroll_to_target,
             "scroll_until": self.tool_scroll_until,
+            "navigate_to_target": self.tool_navigate_to_target,
+            "record_correction": self.tool_record_correction,
+            "start_learning": self.tool_start_learning,
+            "stop_learning": self.tool_stop_learning,
+            "run_learned_skill": self.tool_run_learned_skill,
             "execute_goal": self.tool_execute_goal,
             "click_element": self.tool_click_element,
             "type_into_element": self.tool_type_into_element,
@@ -1661,6 +1750,241 @@ class LiveAgent:
     async def tool_execute_goal(self, goal: str = "", max_steps: int = 20) -> dict:
         return await self.autonomous.run_goal(goal=goal, max_steps=max_steps)
 
+    def _active_intent_hint(self, explicit_intent: str = "") -> str:
+        if (explicit_intent or "").strip():
+            return explicit_intent.strip()
+        if getattr(self, "autonomous", None) is not None and self.autonomous.active_goal:
+            return self.autonomous.active_goal
+        return ""
+
+    async def _run_firewall_strategy(self, strategy: dict[str, Any]) -> dict[str, Any]:
+        act = str(strategy.get("action") or "").strip().lower()
+        if act == "click_element" and strategy.get("element_id") is not None:
+            return await self.tool_click_element(
+                element_id=int(strategy["element_id"]),
+                intent=str(strategy.get("intent") or ""),
+                _bypass_firewall=True,
+            )
+        if act == "click_text" and strategy.get("query"):
+            return await self.tool_click_text(
+                query=str(strategy["query"]),
+                button=str(strategy.get("button") or "left"),
+                occurrence=str(strategy.get("occurrence") or "last"),
+                modifiers=strategy.get("modifiers"),
+                _bypass_firewall=True,
+            )
+        if act == "hotkey" and strategy.get("keys"):
+            return await self.tool_hotkey(keys=strategy["keys"], _bypass_firewall=True)
+        if act in {"navigate_to_target", "scroll_to_target"} and strategy.get("goal"):
+            return await self.tool_navigate_to_target(goal=str(strategy["goal"]), _bypass_firewall=True)
+        if act == "click" and strategy.get("target"):
+            return await self.tool_click(target=str(strategy["target"]), _bypass_firewall=True)
+        if act == "click" and strategy.get("x") is not None and strategy.get("y") is not None:
+            return await self.tool_click(
+                x=float(strategy["x"]),
+                y=float(strategy["y"]),
+                unit=str(strategy.get("unit") or "norm1000"),
+                _bypass_firewall=True,
+            )
+        return {"ok": False, "error": f"unsupported firewall strategy action: {act!r}"}
+
+    async def _check_firewall(
+        self,
+        *,
+        action: str,
+        app_id: str,
+        intent: str,
+        manifest: dict[str, Any] | None,
+        uia_id: str = "",
+        uia_name: str = "",
+        control_type: str = "",
+        phys_xy: tuple[float, float] | None = None,
+        rel_xy: tuple[float, float] | None = None,
+        hotkey: str = "",
+        auto_substitute: bool = True,
+    ) -> dict[str, Any] | None:
+        eff_intent = self._active_intent_hint(intent)
+        if not eff_intent or self.firewall is None:
+            return None
+        proposed: dict[str, Any] = {
+            "action": action,
+            "uia_id": uia_id,
+            "uia_name": uia_name,
+            "control_type": control_type,
+            "hotkey": hotkey,
+        }
+        if phys_xy is not None:
+            proposed["phys_x"], proposed["phys_y"] = phys_xy
+        if rel_xy is not None:
+            proposed["rel_x"], proposed["rel_y"] = rel_xy
+        wrect = (manifest or {}).get("window_rect")
+        dec = self.firewall.check(app_id, eff_intent, proposed, window_rect=wrect)
+        if not dec.blocked:
+            return None
+        if auto_substitute and isinstance(dec.correct_strategy, dict):
+            sub_res = await self._run_firewall_strategy(dec.correct_strategy)
+            return {
+                **sub_res,
+                "via": "firewall-auto-fix",
+                "firewall_blocked": True,
+                "auto_substituted": True,
+                "blocked_rule_id": dec.rule_id,
+                "blocked_reason": dec.reason,
+            }
+        return {
+            "ok": False,
+            "error": "FIREWALL_BLOCKED",
+            "firewall_blocked": True,
+            "rule_id": dec.rule_id,
+            "reason": dec.reason,
+            "correct_strategy": dec.correct_strategy,
+            "user_note": dec.user_note,
+        }
+
+    async def _pair_pending_rejection(
+        self,
+        *,
+        app_id: str,
+        intent: str,
+        verified_strategy: dict[str, Any],
+    ) -> None:
+        if self.attempt_log is None or self.firewall is None:
+            return
+        rej = self.attempt_log.consume_pending_rejection()
+        if rej is None:
+            return
+        rel_x, rel_y = rej.rel_coords if rej.rel_coords else (None, None)
+        self.firewall.record_rule(
+            app_process=rej.app_id or app_id,
+            window_class=rej.window_class,
+            intent_signature=rej.intent_signature or intent,
+            blocked_uia_id=rej.uia_id,
+            blocked_uia_name=rej.uia_name or rej.target_label,
+            blocked_control_type=rej.control_type,
+            blocked_rel_x=rel_x,
+            blocked_rel_y=rel_y,
+            blocked_hotkey=rej.hotkey,
+            correct_strategy=verified_strategy,
+            user_note=rej.user_feedback or f"Avoid {rej.target_label or rej.action}",
+        )
+        short = (rej.user_feedback or rej.target_label or rej.action)[:60]
+        try:
+            await self.s.label(f"Learned permanently: {short}")
+        except Exception:
+            pass
+
+    async def tool_record_correction(
+        self,
+        mistake_summary: str = "",
+        rule_text: str = "",
+        preferred_action: dict[str, Any] | None = None,
+    ) -> dict:
+        clean_rule = " ".join((rule_text or "").split())[:280]
+        clean_sum = " ".join((mistake_summary or "").split())[:160]
+        if not clean_rule:
+            return {"ok": False, "error": "record_correction needs non-empty rule_text"}
+        manifest = self.grounder3.last_manifest or (await self.grounder3.fetch_manifest() if self.shell.available else None)
+        app_id = ((manifest or {}).get("process") or "desktop").removesuffix(".exe")
+        rej = self.attempt_log.mark_last_rejected(clean_rule, app_id=app_id) if self.attempt_log is not None else None
+        intent_sig = normalize_intent_signature(
+            self._active_intent_hint(clean_sum or (rej.intent_signature if rej else ""))
+        )
+        if not intent_sig:
+            intent_sig = normalize_intent_signature(clean_sum or clean_rule)
+        rel_x, rel_y = (rej.rel_coords if rej and rej.rel_coords else (None, None))
+        rid = self.firewall.record_rule(
+            app_process=(rej.app_id if rej else app_id),
+            window_class=(rej.window_class if rej else str((manifest or {}).get("window_class") or "")),
+            intent_signature=intent_sig,
+            blocked_uia_id=(rej.uia_id if rej else ""),
+            blocked_uia_name=(rej.uia_name if rej else clean_sum),
+            blocked_control_type=(rej.control_type if rej else ""),
+            blocked_rel_x=rel_x,
+            blocked_rel_y=rel_y,
+            blocked_hotkey=(rej.hotkey if rej else ""),
+            correct_strategy=preferred_action if isinstance(preferred_action, dict) else None,
+            user_note=clean_rule,
+        )
+        self.memory.record_correction(
+            app_id=(rej.app_id if rej else app_id),
+            mistake_signature=clean_sum or intent_sig,
+            rule_text=clean_rule,
+        )
+        if preferred_action and rej is not None and self.attempt_log is not None:
+            self.attempt_log.consume_pending_rejection()
+        ticker = f"Learned permanently: {clean_rule[:60]}"
+        try:
+            await self.s.label(ticker)
+        except Exception:
+            pass
+        return {"ok": True, "rule_id": rid, "app": app_id, "message": ticker}
+
+    async def tool_start_learning(self, skill_hint: str = "") -> dict:
+        if not self.shell.available:
+            return {"ok": False, "error": "shell sidecar unavailable for demonstration recording"}
+        res = await self.shell.demo_start()
+        if res.get("ok"):
+            try:
+                await self.s.label("Recording demo · Click through once, then click Done")
+            except Exception:
+                pass
+        return res
+
+    async def tool_stop_learning(
+        self,
+        skill_name: str = "",
+        trigger_phrases: list[str] | None = None,
+        save: bool = True,
+    ) -> dict:
+        if not self.shell.available:
+            return {"ok": False, "error": "shell sidecar unavailable"}
+        raw_res = await self.shell.demo_stop()
+        steps = raw_res.get("steps") if isinstance(raw_res, dict) else []
+        if not save or not steps:
+            return {"ok": bool(raw_res.get("ok", True)), "saved": False, "step_count": len(steps or ())}
+        name = (skill_name or "").strip() or "Learned Skill"
+        compiled = await compile_demonstration(
+            steps,
+            skill_name=name,
+            trigger_phrases=trigger_phrases,
+            provider=self._fast_vision_provider(),
+        )
+        sid = self.memory.save_learned_skill(
+            name=compiled["name"],
+            app_process=compiled["app_process"],
+            steps=compiled["steps"],
+            trigger_phrases=compiled["trigger_phrases"],
+        )
+        try:
+            await self.s.label(f"Learned skill: {compiled['name']}")
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "saved": True,
+            "skill_id": sid,
+            "name": compiled["name"],
+            "app_process": compiled["app_process"],
+            "step_count": len(compiled["steps"]),
+            "trigger_phrases": compiled["trigger_phrases"],
+        }
+
+    async def tool_run_learned_skill(
+        self,
+        name_or_id: str | int = "",
+        params: dict[str, str] | None = None,
+    ) -> dict:
+        if blocked := self._guide_refusal("run_learned_skill"):
+            return blocked
+        skill = self.memory.get_learned_skill(name_or_id)
+        if skill is None:
+            return {"ok": False, "error": f"learned skill {name_or_id!r} not found"}
+        try:
+            await self.s.label(f"Running skill: {skill['name']}")
+        except Exception:
+            pass
+        return await replay_learned_skill(self, skill, params=params, memory_store=self.memory)
+
     async def tool_click_element(
         self,
         element_id: int,
@@ -1671,15 +1995,30 @@ class LiveAgent:
         hover_ms: int = 0,
         modifiers: list[str] | str | None = None,
         intent: str = "",
+        _bypass_firewall: bool = False,
     ) -> dict:
         if blocked := self._guide_refusal("click_element"):
             return blocked
         pre_manifest = self.grounder3.last_manifest or await self.grounder3.fetch_manifest()
         app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
-        if self.attempt_log is not None and (blk := self.attempt_log.is_blocked(app_id, element_id=int(element_id))):
+        if self.attempt_log is not None and not _bypass_firewall and (blk := self.attempt_log.is_blocked(app_id, element_id=int(element_id))):
             return {"ok": False, "error": blk}
         el_meta = next((e for e in ((pre_manifest or {}).get("elements") or []) if int(e.get("id", -1)) == int(element_id)), {})
         label = intent or str(el_meta.get("name") or el_meta.get("automation_id") or f"#{element_id}")
+        cx_phys = (float(el_meta["x"]) + float(el_meta.get("w", 0)) * 0.5, float(el_meta["y"]) + float(el_meta.get("h", 0)) * 0.5) if "x" in el_meta else None
+        if not _bypass_firewall:
+            fw_res = await self._check_firewall(
+                action="click_element",
+                app_id=app_id,
+                intent=intent or label,
+                manifest=pre_manifest,
+                uia_id=str(el_meta.get("automation_id") or ""),
+                uia_name=str(el_meta.get("name") or label),
+                control_type=str(el_meta.get("role") or el_meta.get("control_type") or ""),
+                phys_xy=cx_phys,
+            )
+            if fw_res is not None:
+                return fw_res
         mods = self._norm_modifiers(modifiers)
         pre_frame = self.s.ring.newest()
 
@@ -1711,6 +2050,12 @@ class LiveAgent:
                 coords_phys=(float(res["x"]), float(res["y"])),
                 target_label=label,
             )
+            if ver.get("verified"):
+                await self._pair_pending_rejection(
+                    app_id=app_id,
+                    intent=intent or label,
+                    verified_strategy={"action": "click_element", "element_id": int(element_id), "intent": intent or label},
+                )
             return {**res, **ver}
 
         # Fallback when shell sidecar isn't active (e.g. macOS / headless unit test)
@@ -1784,21 +2129,44 @@ class LiveAgent:
         target: str = "",
         unit: str = "norm1000",
         modifiers: list[str] | str | None = None,
+        _bypass_firewall: bool = False,
     ) -> dict:
         if blocked := self._guide_refusal("click"):
             return blocked
         pt, err = await self._resolve_point(x, y, target, unit)
         if err:
             return err
+        pre_manifest = self.grounder3.last_manifest
+        app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+        if not _bypass_firewall:
+            px, py = await self._frame_to_physical_xy(pt[0], pt[1])
+            fw_res = await self._check_firewall(
+                action="click",
+                app_id=app_id,
+                intent=target,
+                manifest=pre_manifest,
+                uia_name=target,
+                phys_xy=(px, py),
+            )
+            if fw_res is not None:
+                return fw_res
         mods = self._norm_modifiers(modifiers)
         if not mods:
-            return await self._run_batch([f"click {pt[0]} {pt[1]}"])
-        if self.shell.available and getattr(self.s, "mode", "drive") == "drive":
+            res = await self._run_batch([f"click {pt[0]} {pt[1]}"])
+        elif self.shell.available and getattr(self.s, "mode", "drive") == "drive":
             px, py = await self._frame_to_physical_xy(pt[0], pt[1])
-            return await self.shell.input_click(px, py, button="left", count=1, hover_ms=40, modifiers=mods)
-        lines = [f"hold {m}" for m in mods] + [f"click {pt[0]} {pt[1]}"] + [f"release {m}" for m in reversed(mods)]
-        cleanup = [f"release {m}" for m in reversed(mods)]
-        return await self._run_batch(lines, cleanup_on_fail=cleanup)
+            res = await self.shell.input_click(px, py, button="left", count=1, hover_ms=40, modifiers=mods)
+        else:
+            lines = [f"hold {m}" for m in mods] + [f"click {pt[0]} {pt[1]}"] + [f"release {m}" for m in reversed(mods)]
+            cleanup = [f"release {m}" for m in reversed(mods)]
+            res = await self._run_batch(lines, cleanup_on_fail=cleanup)
+        if res.get("ok"):
+            await self._pair_pending_rejection(
+                app_id=app_id,
+                intent=target,
+                verified_strategy={"action": "click", "target": target} if target else {"action": "click", "x": pt[0], "y": pt[1], "unit": "pixels"},
+            )
+        return res
 
     @staticmethod
     def select_text_match(
@@ -1825,12 +2193,25 @@ class LiveAgent:
         occurrence: str = "last",
         modifiers: list[str] | str | None = None,
         hover_ms: int = 120,
+        _bypass_firewall: bool = False,
     ) -> dict:
         if blocked := self._guide_refusal("click_text"):
             return blocked
         clean = " ".join((query or "").split())
         if not clean:
             return {"ok": False, "error": "click_text needs a non-empty `query`"}
+        pre_manifest = self.grounder3.last_manifest
+        app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+        if not _bypass_firewall:
+            fw_res = await self._check_firewall(
+                action="click_text",
+                app_id=app_id,
+                intent=clean,
+                manifest=pre_manifest,
+                uia_name=clean,
+            )
+            if fw_res is not None:
+                return fw_res
         btn = (button or "left").strip().lower()
         if btn not in {"left", "right", "middle"}:
             btn = "left"
@@ -1978,13 +2359,32 @@ class LiveAgent:
         return await self.tool_multi_select(targets=targets, modifier=modifier, region=region, first_unmodified=True)
 
     async def tool_double_click(
-        self, x: float | None = None, y: float | None = None, target: str = "", unit: str = "norm1000"
+        self,
+        x: float | None = None,
+        y: float | None = None,
+        target: str = "",
+        unit: str = "norm1000",
+        _bypass_firewall: bool = False,
     ) -> dict:
         if blocked := self._guide_refusal("double_click"):
             return blocked
         pt, err = await self._resolve_point(x, y, target, unit)
         if err:
             return err
+        if not _bypass_firewall:
+            pre_manifest = self.grounder3.last_manifest
+            app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+            px, py = await self._frame_to_physical_xy(pt[0], pt[1])
+            fw_res = await self._check_firewall(
+                action="double_click",
+                app_id=app_id,
+                intent=target,
+                manifest=pre_manifest,
+                uia_name=target,
+                phys_xy=(px, py),
+            )
+            if fw_res is not None:
+                return fw_res
         return await self._run_batch([f"double {pt[0]} {pt[1]}"])
 
     async def tool_right_click(
@@ -1994,12 +2394,27 @@ class LiveAgent:
         target: str = "",
         modifiers: list[str] | str | None = None,
         unit: str = "norm1000",
+        _bypass_firewall: bool = False,
     ) -> dict:
         if blocked := self._guide_refusal("right_click"):
             return blocked
         pt, err = await self._resolve_point(x, y, target, unit)
         if err:
             return err
+        if not _bypass_firewall:
+            pre_manifest = self.grounder3.last_manifest
+            app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+            px, py = await self._frame_to_physical_xy(pt[0], pt[1])
+            fw_res = await self._check_firewall(
+                action="right_click",
+                app_id=app_id,
+                intent=target,
+                manifest=pre_manifest,
+                uia_name=target,
+                phys_xy=(px, py),
+            )
+            if fw_res is not None:
+                return fw_res
         mods = self._norm_modifiers(modifiers)
         if self.shell.available and mods and getattr(self.s, "mode", "drive") == "drive":
             px, py = await self._frame_to_physical_xy(pt[0], pt[1])
@@ -2086,9 +2501,22 @@ class LiveAgent:
         amount: str = "medium",
         target: str = "",
         unit: str = "norm1000",
+        _bypass_firewall: bool = False,
     ) -> dict:
         if blocked := self._guide_refusal("scroll"):
             return blocked
+        if not _bypass_firewall:
+            pre_manifest = self.grounder3.last_manifest
+            app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+            fw_res = await self._check_firewall(
+                action="scroll",
+                app_id=app_id,
+                intent=target,
+                manifest=pre_manifest,
+                uia_name=target,
+            )
+            if fw_res is not None:
+                return fw_res
         if (target or "").strip() or (x is not None and y is not None):
             pt, err = await self._resolve_point(x, y, target, unit)
             if err:
@@ -2122,21 +2550,52 @@ class LiveAgent:
         hits = sum(1 for tok in tokens if tok in hay)
         return hits >= max(1, (len(tokens) * 3 + 3) // 4)
 
+    async def tool_navigate_to_target(
+        self,
+        goal: str = "",
+        direction: str = "down",
+        max_steps: int = 60,
+        target: str = "",
+        use_find: bool | None = None,
+        _bypass_firewall: bool = False,
+    ) -> dict:
+        if blocked := self._guide_refusal("navigate_to_target"):
+            return blocked
+        clean_goal = " ".join((goal or "").split())
+        if not _bypass_firewall:
+            pre_manifest = self.grounder3.last_manifest
+            app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+            fw_res = await self._check_firewall(
+                action="navigate_to_target",
+                app_id=app_id,
+                intent=clean_goal,
+                manifest=pre_manifest,
+                uia_name=target or clean_goal,
+            )
+            if fw_res is not None:
+                return fw_res
+        return await self.navigator.navigate_to_target(
+            clean_goal,
+            direction=direction,
+            max_steps=max_steps,
+            target=target,
+            use_find=use_find,
+        )
+
     async def tool_scroll_until(
         self,
         goal: str = "",
         direction: str = "down",
-        max_steps: int = 24,
+        max_steps: int = 60,
         target: str = "",
         highlight: bool = False,
         use_find: bool | None = None,
     ) -> dict:
-        return await self.tool_scroll_to_target(
+        return await self.tool_navigate_to_target(
             goal=goal,
             direction=direction,
             max_steps=max_steps,
             target=target,
-            highlight=highlight,
             use_find=use_find,
         )
 
@@ -2144,149 +2603,18 @@ class LiveAgent:
         self,
         goal: str = "",
         direction: str = "down",
-        max_steps: int = 24,
+        max_steps: int = 60,
         target: str = "",
         highlight: bool = False,
         use_find: bool | None = None,
     ) -> dict:
-        if blocked := self._guide_refusal("scroll_to_target"):
-            return blocked
-        clean_goal = " ".join((goal or "").split())
-        if not clean_goal:
-            return {"ok": False, "error": "scroll_to_target needs a non-empty `goal`"}
-        fw, fh = self._frame_dims()
-        if (target or "").strip():
-            pt, err = await self._resolve_point(target=target)
-            if err:
-                return err
-            px, py = pt
-        elif self.shell.available and (m := await self.grounder3.fetch_manifest()) and m.get("scroll_rect"):
-            sx, sy, sw, sh = m["scroll_rect"]
-            vx = float(m.get("virtual_origin_x") or 0)
-            vy = float(m.get("virtual_origin_y") or 0)
-            vw = float(m.get("virtual_w") or fw)
-            vh = float(m.get("virtual_h") or fh)
-            px = max(1, min(fw - 2, int(round((sx + sw * 0.5 - vx) / max(1.0, vw) * fw))))
-            py = max(1, min(fh - 2, int(round((sy + sh * 0.5 - vy) / max(1.0, vh) * fh))))
-        else:
-            px, py = await self._pick_scroll_point()
-
-        d = (direction or "down").strip().lower()
-        if d not in {"down", "up", "left", "right"}:
-            d = "down"
-        # Responsive 65% viewport scroll chunk
-        chunk_y = max(480, int(round(fh * 0.65)))
-        chunk_x = max(420, int(round(fw * 0.55)))
-        dx, dy = (
-            (0, chunk_y)
-            if d == "down"
-            else (0, -chunk_y)
-            if d == "up"
-            else (chunk_x, 0)
-            if d == "right"
-            else (-chunk_x, 0)
+        return await self.tool_navigate_to_target(
+            goal=goal,
+            direction=direction,
+            max_steps=max_steps,
+            target=target,
+            use_find=use_find,
         )
-        steps_cap = max(1, min(int(max_steps or 24), 30))
-        visual_only = any(w in clean_goal.lower() for w in ("chart", "graph", "diagram", "image", "photo", "picture", "icon", "video"))
-        check_prompt = (
-            f"Is '{clean_goal}' clearly visible anywhere on the current screen?\n"
-            "Reply strictly starting with `YES:` or `NO:` followed by a 3-8 word note."
-        )
-
-        # Try local OCR first if sidecar is live and target isn't purely visual; fall back to vision check on current frame.
-        cur_frame = self.s.ring.newest()
-        if self.shell.available and not visual_only:
-            ocr = await self.shell.capture_ocr()
-            if ocr.get("ok") and self._ocr_fuzzy_match(ocr["ocr"].get("text", ""), clean_goal):
-                return {"ok": True, "found": True, "steps": 0, "via": "winrt-ocr", "note": clean_goal}
-        elif cur_frame is not None:
-            ans = await self._vision_query(cur_frame, check_prompt, max_tokens=512)
-            if ans.upper().startswith("YES"):
-                return {"ok": True, "found": True, "steps": 0, "note": ans[3:].lstrip(": ").strip()}
-
-        # Fast-Path (<0.4s): Ctrl+F jump for headings/text inside Chrome, Edge, PDFs, Word, VS Code, Notion.
-        try_find = bool(use_find) if use_find is not None else (not visual_only and len(clean_goal) <= 80 and self.shell.available)
-        if try_find and d in {"down", "up"}:
-            find_res = await self._run_batch(
-                ["press ctrl+f", "wait 70", f"type {quote(clean_goal)}", "wait 70", "press return", "wait 90", "press escape"]
-            )
-            if find_res.get("ok"):
-                await asyncio.sleep(0.18)
-                if self.shell.available and not visual_only:
-                    ocr = await self.shell.capture_ocr()
-                    if ocr.get("ok") and self._ocr_fuzzy_match(ocr["ocr"].get("text", ""), clean_goal):
-                        await self._push_fresh_frame(wait_slot=True)
-                        return {"ok": True, "found": True, "steps": 1, "via": "ctrl+f+ocr", "note": clean_goal}
-                fresh = self.s.ring.newest()
-                if fresh is not None:
-                    ans = await self._vision_query(fresh, check_prompt, max_tokens=512)
-                    if ans.upper().startswith("YES"):
-                        note = ans[3:].lstrip(": ").strip() or clean_goal
-                        await self._push_fresh_frame(wait_slot=True)
-                        return {"ok": True, "found": True, "steps": 1, "via": "find", "note": note}
-
-        prev_img = self._decode_rgb(cur_frame) if cur_frame is not None else None
-        prev_seq = cur_frame.seq if cur_frame is not None else 0
-        stagnant = 0
-        page_mode = False
-        focused_pane = False
-        for step in range(1, steps_cap + 1):
-            t_scroll = self.s.clock.now()
-            if page_mode and d in {"down", "up"}:
-                key_name = "pagedown" if d == "down" else "pageup"
-                batch = ([f"click {px} {py}", "wait 60"] if not focused_pane else []) + [f"press {key_name}"]
-                focused_pane = True
-                res = await self._run_batch(batch)
-            else:
-                res = await self._run_batch([f"scroll {px} {py} {dx} {dy}"])
-            if not res.get("ok"):
-                return {"ok": False, "found": False, "steps": step - 1, "error": res.get("error")}
-
-            await self.s.ring.wait_for(lambda fr, ps=prev_seq: fr.seq > ps, timeout=0.65)
-            fresh = self.s.ring.newest()
-            if fresh is None:
-                continue
-            if fresh.seq == prev_seq and (self.s.clock.now() - t_scroll) < 0.20:
-                await asyncio.sleep(0.18)
-                fresh = self.s.ring.newest() or fresh
-            prev_seq = fresh.seq
-            cur_img = self._decode_rgb(fresh)
-            if prev_img is not None and cur_img is not None:
-                frac, _ = diff_box(prev_img, cur_img, threshold=16)
-                if frac < 0.005:
-                    if not page_mode and d in {"down", "up"}:
-                        page_mode = True
-                        prev_img = cur_img
-                        continue
-                    stagnant += 1
-                    if stagnant >= 2:
-                        await self._push_fresh_frame(wait_slot=True)
-                        return {
-                            "ok": True,
-                            "found": False,
-                            "steps": step,
-                            "reason": "reached end of scrollable area",
-                        }
-                else:
-                    stagnant = 0
-            prev_img = cur_img
-
-            # Local-first verification: 25ms WinRT OCR with 0ms network delay for text targets; cloud vision only for visual targets.
-            if self.shell.available and not visual_only:
-                ocr = await self.shell.capture_ocr()
-                if ocr.get("ok") and self._ocr_fuzzy_match(ocr["ocr"].get("text", ""), clean_goal):
-                    await self._push_fresh_frame(wait_slot=True)
-                    return {"ok": True, "found": True, "steps": step, "via": "winrt-ocr", "note": clean_goal}
-                continue
-
-            ans = await self._vision_query(fresh, check_prompt, max_tokens=512)
-            if ans.upper().startswith("YES"):
-                note = ans[3:].lstrip(": ").strip() or clean_goal
-                await self._push_fresh_frame(wait_slot=True)
-                return {"ok": True, "found": True, "steps": step, "note": note}
-
-        await self._push_fresh_frame(wait_slot=True)
-        return {"ok": True, "found": False, "steps": steps_cap, "reason": "max_steps reached"}
 
     async def tool_bind_live_tracker(
         self,
@@ -2303,7 +2631,7 @@ class LiveAgent:
         res = await self.s.call(op="voice_set", voice=voice_name)
         return res if isinstance(res, dict) else {"ok": False, "error": "voice_set failed"}
 
-    async def tool_hotkey(self, keys: list[str] | str = ()) -> dict:
+    async def tool_hotkey(self, keys: list[str] | str = (), _bypass_firewall: bool = False) -> dict:
         if blocked := self._guide_refusal("hotkey"):
             return blocked
         if isinstance(keys, str):
@@ -2312,7 +2640,26 @@ class LiveAgent:
             combo = "+".join(str(k).strip() for k in keys if str(k).strip())
         if not combo:
             return {"ok": False, "error": "hotkey needs at least one key"}
-        return await self._run_batch([f"press {combo}"])
+        pre_manifest = self.grounder3.last_manifest
+        app_id = ((pre_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+        if not _bypass_firewall:
+            fw_res = await self._check_firewall(
+                action="hotkey",
+                app_id=app_id,
+                intent="",
+                manifest=pre_manifest,
+                hotkey=normalize_hotkey(combo),
+            )
+            if fw_res is not None:
+                return fw_res
+        res = await self._run_batch([f"press {combo}"])
+        if res.get("ok"):
+            await self._pair_pending_rejection(
+                app_id=app_id,
+                intent="",
+                verified_strategy={"action": "hotkey", "keys": [p for p in combo.split("+") if p]},
+            )
+        return res
 
     async def tool_type_text(
         self,

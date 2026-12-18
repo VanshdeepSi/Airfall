@@ -269,7 +269,7 @@ class Session:
         self.transcription = None
         from ..memory import AttemptLog, MemoryStore
 
-        self.memory = MemoryStore()
+        self.memory_store = MemoryStore()
         self.attempt_log = AttemptLog()
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
@@ -1759,7 +1759,7 @@ class Session:
 
                     voice = resolve_voice_name(raw_voice or "Kore")
                 self.cfg.live_voice = voice
-                self.memory.set_pref("live_voice", voice)
+                self.memory_store.set_pref("live_voice", voice)
                 reconnected = False
                 if self.live is not None and live_vendor != "bridge":
                     speak = self.live.speak
@@ -1859,19 +1859,110 @@ class Session:
                         await preview_sess.close()
                 return {"ok": chunks_sent > 0, "voice": voice, "chunks": chunks_sent}
             case "memory_list":
-                return self.memory.list_all()
+                return self.memory_store.list_all()
             case "memory_pin":
-                ok = self.memory.pin_item(str(args.get("kind") or "rule"), int(args["id"]), bool(args.get("pinned", True)))
+                ok = self.memory_store.pin_item(str(args.get("kind") or "rule"), int(args["id"]), bool(args.get("pinned", True)))
                 return {"ok": ok}
             case "memory_update":
-                ok = self.memory.update_item(str(args.get("kind") or "rule"), int(args["id"]), str(args.get("text") or ""))
+                ok = self.memory_store.update_item(str(args.get("kind") or "rule"), int(args["id"]), str(args.get("text") or ""))
                 return {"ok": ok}
             case "memory_delete":
-                ok = self.memory.delete_item(str(args.get("kind") or "rule"), int(args["id"]))
+                ok = self.memory_store.delete_item(str(args.get("kind") or "rule"), int(args["id"]))
                 return {"ok": ok}
             case "memory_clear":
-                self.memory.clear_all()
+                self.memory_store.clear_all()
                 return {"ok": True}
+            case "mistake_rule_update":
+                ok = self.memory_store.update_mistake_rule(
+                    int(args["id"]),
+                    user_note=args.get("text"),
+                    correct_strategy=args.get("correct_strategy") if isinstance(args.get("correct_strategy"), dict) else None,
+                )
+                return {"ok": ok}
+            case "mistake_rule_delete":
+                ok = self.memory_store.delete_mistake_rule(int(args["id"]))
+                return {"ok": ok}
+            case "skill_list":
+                return {"ok": True, "skills": self.memory_store.list_learned_skills(args.get("app_process"))}
+            case "skill_delete":
+                ok = self.memory_store.delete_learned_skill(int(args["id"]))
+                return {"ok": ok}
+            case "skill_export":
+                try:
+                    exported = self.memory_store.export_skill_airfall(int(args["id"]))
+                    return {"ok": True, **exported}
+                except Exception as exc:
+                    return {"ok": False, "error": str(exc)}
+            case "skill_import":
+                try:
+                    skill = self.memory_store.import_skill_airfall(str(args.get("json") or ""))
+                    return {"ok": True, "skill": skill}
+                except Exception as exc:
+                    return {"ok": False, "error": str(exc)}
+            case "skill_run":
+                skill_ref = args.get("id") if args.get("id") is not None else args.get("name", "")
+                params = args.get("params") if isinstance(args.get("params"), dict) else None
+                skill = self.memory_store.get_learned_skill(skill_ref)
+                if skill is None:
+                    return {"ok": False, "error": f"skill {skill_ref!r} not found"}
+                if self.live is not None:
+                    return await self.live.tool_run_learned_skill(name_or_id=skill["id"], params=params)
+                from ..live.skills import replay_learned_skill_standalone
+
+                return await replay_learned_skill_standalone(self, self.memory_store, skill, params=params)
+            case "demo_start":
+                from ..live.shell_client import ShellClient
+
+                shell = self.live.shell if self.live is not None else ShellClient()
+                return await shell.demo_start()
+            case "demo_stop":
+                from ..live.shell_client import ShellClient
+                from ..live.skills import compile_demonstration
+
+                shell = self.live.shell if self.live is not None else ShellClient()
+                raw_res = await shell.demo_stop()
+                steps = raw_res.get("steps") if isinstance(raw_res, dict) else []
+                save = bool(args.get("save", True))
+                name = str(args.get("name") or "").strip()
+                if save and name and steps:
+                    prov = self.live._fast_vision_provider() if self.live is not None else None
+                    compiled = await compile_demonstration(
+                        steps,
+                        skill_name=name,
+                        trigger_phrases=args.get("triggers") if isinstance(args.get("triggers"), list) else None,
+                        provider=prov,
+                    )
+                    sid = self.memory_store.save_learned_skill(
+                        name=compiled["name"],
+                        app_process=compiled["app_process"],
+                        steps=compiled["steps"],
+                        trigger_phrases=compiled["trigger_phrases"],
+                    )
+                    saved = self.memory_store.get_learned_skill(sid)
+                    return {"ok": True, "saved": True, "skill": saved, "step_count": len(compiled["steps"])}
+                return {"ok": bool(raw_res.get("ok", True)), "saved": False, "steps": steps, "step_count": len(steps or ())}
+            case "demo_save":
+                from ..live.skills import compile_demonstration
+
+                steps = args.get("steps") if isinstance(args.get("steps"), list) else []
+                name = str(args.get("name") or "").strip()
+                if not name or not steps:
+                    return {"ok": False, "error": "demo_save requires non-empty name and steps"}
+                prov = self.live._fast_vision_provider() if self.live is not None else None
+                compiled = await compile_demonstration(
+                    steps,
+                    skill_name=name,
+                    trigger_phrases=args.get("triggers") if isinstance(args.get("triggers"), list) else None,
+                    provider=prov,
+                )
+                sid = self.memory_store.save_learned_skill(
+                    name=compiled["name"],
+                    app_process=compiled["app_process"],
+                    steps=compiled["steps"],
+                    trigger_phrases=compiled["trigger_phrases"],
+                )
+                saved = self.memory_store.get_learned_skill(sid)
+                return {"ok": True, "skill": saved}
             case "mode_set":
                 req_mode = str(args.get("mode") or self.mode).strip().lower()
                 if req_mode not in {"drive", "guide", "background", "dry-run"}:
@@ -1909,7 +2000,7 @@ class Session:
                 await self.label("Idle")
                 return {"ok": True}
             case "pref_set":
-                self.memory.set_pref(str(args.get("key") or ""), str(args.get("value") or ""))
+                self.memory_store.set_pref(str(args.get("key") or ""), str(args.get("value") or ""))
                 return {"ok": True}
             case "set_api_key":
                 from ..providers.registry import detect_provider_from_key

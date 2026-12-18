@@ -77,6 +77,10 @@ const PILL_MAX_HEIGHT_DIP: i32 = 600;
 
 const UI_HTML: &str = include_str!("ui.html");
 
+fn default_true_bool() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum JsMsg {
@@ -130,6 +134,19 @@ enum JsMsg {
     MemoryUpdate { kind: String, id: i64, text: String },
     MemoryDelete { kind: String, id: i64 },
     MemoryClear,
+    DemoStart,
+    DemoStop {
+        name: String,
+        #[serde(default = "default_true_bool")]
+        save: bool,
+    },
+    DemoCancel,
+    SkillRun { id: i64 },
+    SkillExport { id: i64 },
+    SkillImport { json: String },
+    SkillDelete { id: i64 },
+    MistakeRuleUpdate { id: i64, text: String },
+    MistakeRuleDelete { id: i64 },
     SetConfirmBeforeSend { enabled: bool },
     SetSpokenReplies { enabled: bool },
     RefreshApps,
@@ -685,6 +702,33 @@ fn init_webview(
                                 }
                                 JsMsg::MemoryClear => {
                                     let _ = worker.send(UiAction::MemoryClear);
+                                }
+                                JsMsg::DemoStart => {
+                                    let _ = worker.send(UiAction::DemoStart);
+                                }
+                                JsMsg::DemoStop { name, save } => {
+                                    let _ = worker.send(UiAction::DemoStop { name, save });
+                                }
+                                JsMsg::DemoCancel => {
+                                    let _ = worker.send(UiAction::DemoCancel);
+                                }
+                                JsMsg::SkillRun { id } => {
+                                    let _ = worker.send(UiAction::SkillRun { id });
+                                }
+                                JsMsg::SkillExport { id } => {
+                                    let _ = worker.send(UiAction::SkillExport { id });
+                                }
+                                JsMsg::SkillImport { json } => {
+                                    let _ = worker.send(UiAction::SkillImport { json });
+                                }
+                                JsMsg::SkillDelete { id } => {
+                                    let _ = worker.send(UiAction::SkillDelete { id });
+                                }
+                                JsMsg::MistakeRuleUpdate { id, text } => {
+                                    let _ = worker.send(UiAction::MistakeRuleUpdate { id, text });
+                                }
+                                JsMsg::MistakeRuleDelete { id } => {
+                                    let _ = worker.send(UiAction::MistakeRuleDelete { id });
                                 }
                                 JsMsg::SetConfirmBeforeSend { enabled } => {
                                     let _ = worker.send(UiAction::SetConfirmBeforeSend(enabled));

@@ -11,6 +11,7 @@ pub mod ocr;
 pub mod open;
 pub mod overlay;
 pub mod probe;
+pub mod recorder;
 pub mod sidecar;
 pub mod speech_stt;
 pub mod tts;

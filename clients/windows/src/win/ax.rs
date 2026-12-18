@@ -24,21 +24,24 @@ use freefall_client_core::plan::PlannedEvent;
 use freefall_client_core::privacy::{AxNode, TargetBinding};
 use freefall_client_core::protocol::AxElement;
 use serde::Serialize;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope, TreeScope_Children, TreeScope_Element,
-    TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
-    UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId,
-    UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId,
-    UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+    IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollItemPattern,
+    IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
+    IUIAutomationValuePattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount,
+    ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement, TreeScope, TreeScope_Children, TreeScope_Element,
+    TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
+    UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
+    UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID,
+    UIA_ProcessIdPropertyId, UIA_ScrollItemPatternId, UIA_ScrollPatternId, UIA_SelectionItemPatternId,
+    UIA_TogglePatternId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 use windows::core::{BSTR, PCWSTR};
 
@@ -383,12 +386,55 @@ pub struct ManifestElement {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ScrollPaneInfo {
+    pub id: u32,
+    pub name: String,
+    pub control_type: i32,
+    pub role: String,
+    pub rect: [i32; 4],
+    pub vertically_scrollable: bool,
+    pub vertical_scroll_percent: f64,
+    pub vertical_view_size: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScrollPaneResult {
+    pub ok: bool,
+    pub via: String,
+    pub pane_id: u32,
+    pub rect: [i32; 4],
+    pub vertical_scroll_percent: f64,
+    pub vertical_view_size: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PointElementInfo {
+    pub ok: bool,
+    pub process: String,
+    pub window_title: String,
+    pub window_class: String,
+    pub window_rect: [i32; 4],
+    pub automation_id: String,
+    pub name: String,
+    pub control_type: i32,
+    pub role: String,
+    pub class_name: String,
+    pub parent_name: String,
+    pub x: i32,
+    pub y: i32,
+    pub rel_x: f64,
+    pub rel_y: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ActiveManifest {
     pub manifest_id: u64,
     pub hwnd: isize,
     pub pid: u32,
     pub process: String,
     pub title: String,
+    pub window_class: String,
+    pub window_rect: [i32; 4],
     pub dpi_scale: f64,
     pub virtual_origin_x: i32,
     pub virtual_origin_y: i32,
@@ -396,6 +442,7 @@ pub struct ActiveManifest {
     pub virtual_h: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scroll_rect: Option<[i32; 4]>,
+    pub scroll_panes: Vec<ScrollPaneInfo>,
     pub elements: Vec<ManifestElement>,
     pub walk_ms: f64,
 }
@@ -431,6 +478,24 @@ enum ManifestCmd {
         press_enter: bool,
         reply: mpsc::Sender<Result<ElementExecResult, String>>,
     },
+    ScrollPane {
+        manifest_id: Option<u64>,
+        pane_id: Option<u32>,
+        percent: Option<f64>,
+        direction: Option<String>,
+        large: bool,
+        reply: mpsc::Sender<Result<ScrollPaneResult, String>>,
+    },
+    SelectItem {
+        manifest_id: Option<u64>,
+        id: u32,
+        reply: mpsc::Sender<Result<ElementExecResult, String>>,
+    },
+    ElementAtPoint {
+        x: i32,
+        y: i32,
+        reply: mpsc::Sender<Result<PointElementInfo, String>>,
+    },
 }
 
 struct CachedManifestItem {
@@ -441,6 +506,12 @@ struct CachedManifestItem {
     element: IUIAutomationElement,
 }
 
+struct CachedScrollPane {
+    id: u32,
+    rect: [i32; 4],
+    element: IUIAutomationElement,
+}
+
 struct ManifestActor {
     uia: IUIAutomation,
     cache: IUIAutomationCacheRequest,
@@ -448,6 +519,7 @@ struct ManifestActor {
     last_manifest_id: u64,
     last_dpi: f64,
     items: Vec<CachedManifestItem>,
+    scroll_items: Vec<CachedScrollPane>,
 }
 
 fn is_interactive_manifest_type(ct: i32) -> bool {
@@ -480,6 +552,28 @@ fn win_title_text(hwnd: HWND) -> String {
         let mut buf = vec![0u16; len as usize + 1];
         let got = GetWindowTextW(hwnd, &mut buf);
         String::from_utf16_lossy(&buf[..got as usize]).trim().to_string()
+    }
+}
+
+fn win_class_name(hwnd: HWND) -> String {
+    unsafe {
+        let mut buf = [0u16; 256];
+        let got = GetClassNameW(hwnd, &mut buf);
+        if got <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..got as usize]).trim().to_string()
+    }
+}
+
+fn win_rect_wh(hwnd: HWND) -> [i32; 4] {
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_ok() {
+            [r.left, r.top, (r.right - r.left).max(1), (r.bottom - r.top).max(1)]
+        } else {
+            [0, 0, 1, 1]
+        }
     }
 }
 
@@ -533,6 +627,7 @@ impl ManifestActor {
                 last_manifest_id: 0,
                 last_dpi: 1.0,
                 items: Vec::new(),
+                scroll_items: Vec::new(),
             })
         }
     }
@@ -557,6 +652,8 @@ impl ManifestActor {
             .and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
         let title = win_title_text(target_hwnd);
+        let window_class = win_class_name(target_hwnd);
+        let window_rect = win_rect_wh(target_hwnd);
         let dpi_raw = unsafe { GetDpiForWindow(target_hwnd) };
         let dpi_scale = if dpi_raw >= 96 { dpi_raw as f64 / 96.0 } else { 1.0 };
         let vs = virtual_screen_rect();
@@ -573,7 +670,9 @@ impl ManifestActor {
         let soft_deadline = t0 + Duration::from_millis(48);
         let hard_deadline = t0 + Duration::from_millis(150);
         self.items.clear();
+        self.scroll_items.clear();
         let mut elements: Vec<ManifestElement> = Vec::new();
+        let mut scroll_panes: Vec<ScrollPaneInfo> = Vec::new();
         let mut best_scroll: Option<(i64, [i32; 4])> = None;
         let mut visited: usize = 0;
 
@@ -592,6 +691,7 @@ impl ManifestActor {
                 vs,
                 &mut visited,
                 &mut elements,
+                &mut scroll_panes,
                 &mut best_scroll,
             );
         }
@@ -600,18 +700,27 @@ impl ManifestActor {
         self.last_manifest_id = self.next_id;
         self.last_dpi = dpi_scale;
         let walk_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+        let scroll_rect = scroll_panes
+            .iter()
+            .filter(|p| p.vertically_scrollable)
+            .max_by_key(|p| (p.rect[2] as i64) * (p.rect[3] as i64))
+            .map(|p| p.rect)
+            .or_else(|| best_scroll.map(|(_, r)| r));
         Ok(ActiveManifest {
             manifest_id: self.last_manifest_id,
             hwnd: target_hwnd.0 as isize,
             pid,
             process,
             title,
+            window_class,
+            window_rect,
             dpi_scale,
             virtual_origin_x: vs[0],
             virtual_origin_y: vs[1],
             virtual_w: vs[2],
             virtual_h: vs[3],
-            scroll_rect: best_scroll.map(|(_, r)| r),
+            scroll_rect,
+            scroll_panes,
             elements,
             walk_ms,
         })
@@ -622,6 +731,7 @@ impl ManifestActor {
         e: &IUIAutomationElement,
         vs: [i32; 4],
         out: &mut Vec<ManifestElement>,
+        scroll_panes: &mut Vec<ScrollPaneInfo>,
         best_scroll: &mut Option<(i64, [i32; 4])>,
     ) -> bool {
         unsafe {
@@ -643,12 +753,47 @@ impl ManifestActor {
             if !visible_rect {
                 return true;
             }
-            if matches!(ct, uia::control::DOCUMENT | uia::control::LIST) && w >= 240 && h >= 180 {
-                let area = (w as i64) * (h as i64);
-                let bonus = if r.left >= vs[0] + 180 { area / 3 } else { 0 };
-                let score = area + bonus;
-                if best_scroll.is_none_or(|(best, _)| score > best) {
-                    *best_scroll = Some((score, [r.left, r.top, w, h]));
+            if matches!(ct, uia::control::DOCUMENT | uia::control::LIST | uia::control::PANE) && w >= 160 && h >= 120 {
+                if let Ok(sp) = e.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId) {
+                    let vscroll = sp.CurrentVerticallyScrollable().map(|b| b.as_bool()).unwrap_or(false);
+                    if vscroll && scroll_panes.len() < 16 {
+                        let pct = sp.CurrentVerticalScrollPercent().unwrap_or(-1.0);
+                        let view_sz = sp.CurrentVerticalViewSize().unwrap_or(100.0);
+                        let name = e.CachedName().map(|s| s.to_string()).unwrap_or_default();
+                        let pane_id = (scroll_panes.len() as u32) + 1;
+                        let rect = [r.left, r.top, w, h];
+                        let dup_pane = scroll_panes.iter().any(|p| {
+                            (p.rect[0] - rect[0]).abs() <= 4
+                                && (p.rect[1] - rect[1]).abs() <= 4
+                                && (p.rect[2] - rect[2]).abs() <= 4
+                                && (p.rect[3] - rect[3]).abs() <= 4
+                        });
+                        if !dup_pane {
+                            scroll_panes.push(ScrollPaneInfo {
+                                id: pane_id,
+                                name: name.trim().to_string(),
+                                control_type: ct,
+                                role: uia::role(ct).to_string(),
+                                rect,
+                                vertically_scrollable: true,
+                                vertical_scroll_percent: pct,
+                                vertical_view_size: view_sz,
+                            });
+                            self.scroll_items.push(CachedScrollPane {
+                                id: pane_id,
+                                rect,
+                                element: e.clone(),
+                            });
+                        }
+                    }
+                }
+                if matches!(ct, uia::control::DOCUMENT | uia::control::LIST) && w >= 240 && h >= 180 {
+                    let area = (w as i64) * (h as i64);
+                    let bonus = if r.left >= vs[0] + 180 { area / 3 } else { 0 };
+                    let score = area + bonus;
+                    if best_scroll.is_none_or(|(best, _)| score > best) {
+                        *best_scroll = Some((score, [r.left, r.top, w, h]));
+                    }
                 }
             }
             if is_enabled && is_interactive_manifest_type(ct) {
@@ -716,10 +861,11 @@ impl ManifestActor {
         vs: [i32; 4],
         visited: &mut usize,
         out: &mut Vec<ManifestElement>,
+        scroll_panes: &mut Vec<ScrollPaneInfo>,
         best_scroll: &mut Option<(i64, [i32; 4])>,
     ) {
         let mut queue: VecDeque<(IUIAutomationElement, usize, bool)> = VecDeque::new();
-        let _ = self.record_if_interactive(&root, vs, out, best_scroll);
+        let _ = self.record_if_interactive(&root, vs, out, scroll_panes, best_scroll);
         queue.push_back((root, 0, true));
 
         while let Some((node, depth, is_populated)) = queue.pop_front() {
@@ -749,7 +895,7 @@ impl ManifestActor {
                             break;
                         }
                         if let Ok(c) = children.GetElement(i) {
-                            let ok = self.record_if_interactive(&c, vs, out, best_scroll);
+                            let ok = self.record_if_interactive(&c, vs, out, scroll_panes, best_scroll);
                             if !ok {
                                 continue;
                             }
@@ -955,6 +1101,192 @@ impl ManifestActor {
             dpi_scale: self.last_dpi,
         })
     }
+
+    fn scroll_pane(
+        &self,
+        manifest_id: Option<u64>,
+        pane_id: Option<u32>,
+        percent: Option<f64>,
+        direction: Option<&str>,
+        large: bool,
+    ) -> Result<ScrollPaneResult, String> {
+        if let Some(mid) = manifest_id
+            && mid != 0
+            && mid != self.last_manifest_id
+        {
+            return Err("stale_manifest: UIA manifest refreshed; re-query before scrolling".into());
+        }
+        let pane = if let Some(pid) = pane_id {
+            self.scroll_items.iter().find(|p| p.id == pid)
+        } else {
+            self.scroll_items
+                .iter()
+                .max_by_key(|p| (p.rect[2] as i64) * (p.rect[3] as i64))
+        }
+        .ok_or_else(|| "uia: no vertically scrollable pane cached".to_string())?;
+
+        unsafe {
+            let sp = pane
+                .element
+                .GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)
+                .map_err(err("scroll pattern"))?;
+            let via = if let Some(pct) = percent {
+                let clamped = pct.clamp(0.0, 100.0);
+                sp.SetScrollPercent(-1.0, clamped).map_err(err("SetScrollPercent"))?;
+                "uia-set-scroll-percent"
+            } else {
+                let dir = direction.unwrap_or("down").trim().to_ascii_lowercase();
+                let amt = match (dir.as_str(), large) {
+                    ("up", true) => ScrollAmount_LargeDecrement,
+                    ("up", false) => ScrollAmount_SmallDecrement,
+                    (_, true) => ScrollAmount_LargeIncrement,
+                    (_, false) => ScrollAmount_SmallIncrement,
+                };
+                sp.Scroll(ScrollAmount_NoAmount, amt).map_err(err("Scroll"))?;
+                "uia-scroll-pattern"
+            };
+            let v_pct = sp.CurrentVerticalScrollPercent().unwrap_or(-1.0);
+            let v_size = sp.CurrentVerticalViewSize().unwrap_or(100.0);
+            Ok(ScrollPaneResult {
+                ok: true,
+                via: via.into(),
+                pane_id: pane.id,
+                rect: pane.rect,
+                vertical_scroll_percent: v_pct,
+                vertical_view_size: v_size,
+            })
+        }
+    }
+
+    fn select_item(&self, manifest_id: Option<u64>, id: u32) -> Result<ElementExecResult, String> {
+        if let Some(mid) = manifest_id
+            && mid != 0
+            && mid != self.last_manifest_id
+        {
+            return Err("stale_manifest: UIA manifest refreshed; re-query before selecting".into());
+        }
+        let item = self
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| format!("uia: unknown element id #{id}"))?;
+        unsafe {
+            if let Ok(si) = item
+                .element
+                .GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId)
+            {
+                let _ = si.ScrollIntoView();
+            }
+            let via = if let Ok(sel) = item
+                .element
+                .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                && sel.Select().is_ok()
+            {
+                "uia-scroll-select"
+            } else if let Ok(inv) = item
+                .element
+                .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                && inv.Invoke().is_ok()
+            {
+                "uia-scroll-invoke"
+            } else {
+                return Err("uia: element supports neither SelectionItemPattern nor InvokePattern".into());
+            };
+            let bbox = self.resolve_live_rect(item).unwrap_or(item.bbox_phys);
+            let cx = bbox[0] + (bbox[2] - bbox[0]) / 2;
+            let cy = bbox[1] + (bbox[3] - bbox[1]) / 2;
+            Ok(ElementExecResult {
+                ok: true,
+                via: via.into(),
+                id,
+                x: cx,
+                y: cy,
+                bbox_phys: bbox,
+                dpi_scale: self.last_dpi,
+            })
+        }
+    }
+
+    fn element_at_point(&self, x: i32, y: i32) -> Result<PointElementInfo, String> {
+        unsafe {
+            let el = self
+                .uia
+                .ElementFromPoint(POINT { x, y })
+                .map_err(err("ElementFromPoint"))?;
+            let is_password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false);
+            let pid = el.CurrentProcessId().unwrap_or(0) as u32;
+            let ct = el.CurrentControlType().map(|c| c.0).unwrap_or(0);
+            let name = if is_password {
+                String::new()
+            } else {
+                el.CurrentName().map(|s| s.to_string()).unwrap_or_default()
+            };
+            let automation_id = el.CurrentAutomationId().map(|s| s.to_string()).unwrap_or_default();
+            let class_name = el.CurrentClassName().map(|s| s.to_string()).unwrap_or_default();
+            let parent_name = self
+                .uia
+                .ControlViewWalker()
+                .ok()
+                .and_then(|walker| walker.GetParentElement(&el).ok())
+                .and_then(|p| p.CurrentName().ok())
+                .map(|s| s.to_string().trim().to_string())
+                .unwrap_or_default();
+
+            let pt_hwnd = windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(POINT { x, y });
+            let root_hwnd = if !pt_hwnd.0.is_null() {
+                let r = GetAncestor(pt_hwnd, GA_ROOT);
+                if !r.0.is_null() { r } else { pt_hwnd }
+            } else {
+                GetForegroundWindow()
+            };
+            let win_title = if !root_hwnd.0.is_null() {
+                win_title_text(root_hwnd)
+            } else {
+                String::new()
+            };
+            let win_class = if !root_hwnd.0.is_null() {
+                win_class_name(root_hwnd)
+            } else {
+                String::new()
+            };
+            let win_rect = if !root_hwnd.0.is_null() {
+                win_rect_wh(root_hwnd)
+            } else {
+                [0, 0, 1, 1]
+            };
+            let eff_pid = if pid != 0 {
+                pid
+            } else if !root_hwnd.0.is_null() {
+                probe::pid_of(root_hwnd)
+            } else {
+                0
+            };
+            let process = probe::image_path(eff_pid)
+                .and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_default();
+
+            let rel_x = ((x - win_rect[0]) as f64 / win_rect[2].max(1) as f64).clamp(0.0, 1.0);
+            let rel_y = ((y - win_rect[1]) as f64 / win_rect[3].max(1) as f64).clamp(0.0, 1.0);
+
+            Ok(PointElementInfo {
+                ok: true,
+                process,
+                window_title: win_title,
+                window_class: win_class,
+                window_rect: win_rect,
+                automation_id: automation_id.trim().to_string(),
+                name: name.trim().to_string(),
+                control_type: ct,
+                role: uia::role(ct).to_string(),
+                class_name: class_name.trim().to_string(),
+                parent_name,
+                x,
+                y,
+                rel_x: (rel_x * 10000.0).round() / 10000.0,
+                rel_y: (rel_y * 10000.0).round() / 10000.0,
+            })
+        }
+    }
 }
 
 static MANIFEST_TX: OnceLock<Sender<ManifestCmd>> = OnceLock::new();
@@ -1013,6 +1345,38 @@ fn manifest_tx() -> &'static Sender<ManifestCmd> {
                         } => {
                             let res = match actor.as_ref() {
                                 Some(a) => a.type_element(manifest_id, id, &text, clear_first, press_enter),
+                                None => Err("uia: actor unavailable".into()),
+                            };
+                            let _ = reply.send(res);
+                        }
+                        ManifestCmd::ScrollPane {
+                            manifest_id,
+                            pane_id,
+                            percent,
+                            direction,
+                            large,
+                            reply,
+                        } => {
+                            let res = match actor.as_ref() {
+                                Some(a) => a.scroll_pane(manifest_id, pane_id, percent, direction.as_deref(), large),
+                                None => Err("uia: actor unavailable".into()),
+                            };
+                            let _ = reply.send(res);
+                        }
+                        ManifestCmd::SelectItem {
+                            manifest_id,
+                            id,
+                            reply,
+                        } => {
+                            let res = match actor.as_ref() {
+                                Some(a) => a.select_item(manifest_id, id),
+                                None => Err("uia: actor unavailable".into()),
+                            };
+                            let _ = reply.send(res);
+                        }
+                        ManifestCmd::ElementAtPoint { x, y, reply } => {
+                            let res = match actor.as_ref() {
+                                Some(a) => a.element_at_point(x, y),
                                 None => Err("uia: actor unavailable".into()),
                             };
                             let _ = reply.send(res);
@@ -1080,4 +1444,48 @@ pub fn type_manifest_element(
         .map_err(|_| "uia: manifest worker stopped".to_string())?;
     rx.recv_timeout(Duration::from_secs(5))
         .map_err(|_| "uia: type_into_element timed out".to_string())?
+}
+
+pub fn scroll_manifest_pane(
+    manifest_id: Option<u64>,
+    pane_id: Option<u32>,
+    percent: Option<f64>,
+    direction: Option<String>,
+    large: bool,
+) -> Result<ScrollPaneResult, String> {
+    let (tx, rx) = mpsc::channel();
+    manifest_tx()
+        .send(ManifestCmd::ScrollPane {
+            manifest_id,
+            pane_id,
+            percent,
+            direction,
+            large,
+            reply: tx,
+        })
+        .map_err(|_| "uia: manifest worker stopped".to_string())?;
+    rx.recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "uia: scroll_pane timed out".to_string())?
+}
+
+pub fn select_manifest_item(manifest_id: Option<u64>, id: u32) -> Result<ElementExecResult, String> {
+    let (tx, rx) = mpsc::channel();
+    manifest_tx()
+        .send(ManifestCmd::SelectItem {
+            manifest_id,
+            id,
+            reply: tx,
+        })
+        .map_err(|_| "uia: manifest worker stopped".to_string())?;
+    rx.recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "uia: select_item timed out".to_string())?
+}
+
+pub fn element_at_point(x: i32, y: i32) -> Result<PointElementInfo, String> {
+    let (tx, rx) = mpsc::channel();
+    manifest_tx()
+        .send(ManifestCmd::ElementAtPoint { x, y, reply: tx })
+        .map_err(|_| "uia: manifest worker stopped".to_string())?;
+    rx.recv_timeout(Duration::from_secs(2))
+        .map_err(|_| "uia: element_at_point timed out".to_string())?
 }

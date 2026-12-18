@@ -44,6 +44,7 @@ pub fn trigger_emergency_stop() {
     EMERGENCY_STOP.store(true, Ordering::SeqCst);
     win::input::force_release_modifiers();
     win::speech_stt::abort();
+    win::recorder::abort_if_recording();
 }
 
 fn wire_mode_from_ui(ui_mode: &str) -> Mode {
@@ -93,6 +94,15 @@ pub enum UiAction {
     MemoryUpdate { kind: String, id: i64, text: String },
     MemoryDelete { kind: String, id: i64 },
     MemoryClear,
+    DemoStart,
+    DemoStop { name: String, save: bool },
+    DemoCancel,
+    SkillRun { id: i64 },
+    SkillExport { id: i64 },
+    SkillImport { json: String },
+    SkillDelete { id: i64 },
+    MistakeRuleUpdate { id: i64, text: String },
+    MistakeRuleDelete { id: i64 },
     SetConfirmBeforeSend(bool),
     SetSpokenReplies(bool),
     RefreshApps,
@@ -105,7 +115,11 @@ enum ControlReply {
     MemoryList {
         playbooks: Vec<serde_json::Value>,
         corrections: Vec<serde_json::Value>,
+        mistake_rules: Vec<serde_json::Value>,
+        skills: Vec<serde_json::Value>,
     },
+    SkillExported(serde_json::Value),
+    ActionNotice(String),
     VoiceSetDone {
         voice: String,
         error: Option<String>,
@@ -191,6 +205,11 @@ pub struct UiSnapshot {
     pub ping_status: Option<String>,
     pub memory_playbooks: Vec<serde_json::Value>,
     pub memory_corrections: Vec<serde_json::Value>,
+    pub memory_mistake_rules: Vec<serde_json::Value>,
+    pub memory_skills: Vec<serde_json::Value>,
+    pub demo_recording: bool,
+    pub demo_step_count: usize,
+    pub exported_skill_json: Option<serde_json::Value>,
     pub voice_previewing: Option<String>,
 }
 
@@ -273,6 +292,11 @@ struct WorkerState {
     shell_token: Option<String>,
     memory_playbooks: Vec<serde_json::Value>,
     memory_corrections: Vec<serde_json::Value>,
+    memory_mistake_rules: Vec<serde_json::Value>,
+    memory_skills: Vec<serde_json::Value>,
+    demo_recording: bool,
+    demo_step_count: usize,
+    exported_skill_json: Option<serde_json::Value>,
     available_models: Vec<String>,
     voice_previewing: Option<String>,
     ctrl_tx: Sender<ControlReply>,
@@ -361,6 +385,11 @@ impl WorkerState {
             ping_status: self.ping_status.clone(),
             memory_playbooks: self.memory_playbooks.clone(),
             memory_corrections: self.memory_corrections.clone(),
+            memory_mistake_rules: self.memory_mistake_rules.clone(),
+            memory_skills: self.memory_skills.clone(),
+            demo_recording: self.demo_recording,
+            demo_step_count: self.demo_step_count,
+            exported_skill_json: self.exported_skill_json.clone(),
             voice_previewing: self.voice_previewing.clone(),
         }
     }
@@ -370,17 +399,16 @@ impl WorkerState {
         let tx = self.ctrl_tx.clone();
         std::thread::spawn(move || {
             if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
-                let playbooks = val
-                    .get("playbooks")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let corrections = val
-                    .get("corrections")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let _ = tx.send(ControlReply::MemoryList { playbooks, corrections });
+                let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let _ = tx.send(ControlReply::MemoryList {
+                    playbooks,
+                    corrections,
+                    mistake_rules,
+                    skills,
+                });
             }
         });
     }
@@ -798,6 +826,9 @@ impl WorkerState {
         EMERGENCY_STOP.store(false, Ordering::SeqCst);
         win::input::force_release_modifiers();
         win::speech_stt::abort();
+        win::recorder::abort_if_recording();
+        self.demo_recording = false;
+        self.demo_step_count = 0;
         if let Some(mic) = &self.mic {
             mic.abort();
         }
@@ -1622,6 +1653,11 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
         shell_token,
         memory_playbooks: Vec::new(),
         memory_corrections: Vec::new(),
+        memory_mistake_rules: Vec::new(),
+        memory_skills: Vec::new(),
+        demo_recording: false,
+        demo_step_count: 0,
+        exported_skill_json: None,
         available_models: init_models,
         voice_previewing: None,
         ctrl_tx,
@@ -2173,7 +2209,9 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                         if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
                             let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                             let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections });
+                            let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
                         }
                     });
                 }
@@ -2188,7 +2226,9 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                         if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
                             let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                             let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections });
+                            let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
                         }
                     });
                 }
@@ -2203,7 +2243,9 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                         if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
                             let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                             let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections });
+                            let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
                         }
                     });
                 }
@@ -2215,7 +2257,144 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                         let _ = tx.send(ControlReply::MemoryList {
                             playbooks: Vec::new(),
                             corrections: Vec::new(),
+                            mistake_rules: Vec::new(),
+                            skills: Vec::new(),
                         });
+                    });
+                }
+                UiAction::DemoStart => {
+                    match win::recorder::start() {
+                        Ok(()) => {
+                            st.demo_recording = true;
+                            st.demo_step_count = 0;
+                            st.action_ticker = "Recording demo · Click through once, then click Done".into();
+                        }
+                        Err(e) => {
+                            st.brain_note = Some(format!("Demo recorder error: {e}"));
+                        }
+                    }
+                    st.needs_push = true;
+                }
+                UiAction::DemoCancel => {
+                    win::recorder::abort_if_recording();
+                    st.demo_recording = false;
+                    st.demo_step_count = 0;
+                    st.action_ticker.clear();
+                    st.needs_push = true;
+                }
+                UiAction::DemoStop { name, save } => {
+                    let steps = win::recorder::stop();
+                    st.demo_recording = false;
+                    st.demo_step_count = 0;
+                    if save && !name.trim().is_empty() && !steps.is_empty() {
+                        let brain_url = st.active_brain_url.clone();
+                        let tx = st.ctrl_tx.clone();
+                        let sname = name.trim().to_string();
+                        let steps_json = serde_json::to_value(&steps).unwrap_or_else(|_| serde_json::json!([]));
+                        std::thread::spawn(move || {
+                            let res = call_brain_control(
+                                &brain_url,
+                                serde_json::json!({"op": "demo_save", "name": sname, "steps": steps_json}),
+                            );
+                            if res.is_ok() {
+                                let _ = tx.send(ControlReply::ActionNotice(format!("Learned skill: {sname}")));
+                            }
+                            if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
+                                let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                                let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                                let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                                let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                                let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
+                            }
+                        });
+                    }
+                    st.needs_push = true;
+                }
+                UiAction::SkillRun { id } => {
+                    let brain_url = st.active_brain_url.clone();
+                    let tx = st.ctrl_tx.clone();
+                    std::thread::spawn(move || {
+                        let res = call_brain_control(&brain_url, serde_json::json!({"op": "skill_run", "id": id}));
+                        let msg = match res {
+                            Ok(v) if v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) => {
+                                format!("Skill complete ({} steps)", v.get("steps_executed").and_then(|x| x.as_i64()).unwrap_or(0))
+                            }
+                            Ok(v) => format!("Skill failed: {}", v.get("error").and_then(|x| x.as_str()).unwrap_or("unknown")),
+                            Err(e) => format!("Skill error: {e}"),
+                        };
+                        let _ = tx.send(ControlReply::ActionNotice(msg));
+                        if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
+                            let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
+                        }
+                    });
+                }
+                UiAction::SkillExport { id } => {
+                    let brain_url = st.active_brain_url.clone();
+                    let tx = st.ctrl_tx.clone();
+                    std::thread::spawn(move || {
+                        if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "skill_export", "id": id})) {
+                            let _ = tx.send(ControlReply::SkillExported(val));
+                        }
+                    });
+                }
+                UiAction::SkillImport { json } => {
+                    let brain_url = st.active_brain_url.clone();
+                    let tx = st.ctrl_tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = call_brain_control(&brain_url, serde_json::json!({"op": "skill_import", "json": json}));
+                        if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
+                            let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
+                        }
+                    });
+                }
+                UiAction::SkillDelete { id } => {
+                    let brain_url = st.active_brain_url.clone();
+                    let tx = st.ctrl_tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = call_brain_control(&brain_url, serde_json::json!({"op": "skill_delete", "id": id}));
+                        if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
+                            let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
+                        }
+                    });
+                }
+                UiAction::MistakeRuleUpdate { id, text } => {
+                    let brain_url = st.active_brain_url.clone();
+                    let tx = st.ctrl_tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = call_brain_control(&brain_url, serde_json::json!({"op": "mistake_rule_update", "id": id, "text": text}));
+                        if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
+                            let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
+                        }
+                    });
+                }
+                UiAction::MistakeRuleDelete { id } => {
+                    let brain_url = st.active_brain_url.clone();
+                    let tx = st.ctrl_tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = call_brain_control(&brain_url, serde_json::json!({"op": "mistake_rule_delete", "id": id}));
+                        if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
+                            let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let _ = tx.send(ControlReply::MemoryList { playbooks, corrections, mistake_rules, skills });
+                        }
                     });
                 }
                 UiAction::SetConfirmBeforeSend(enabled) => {
@@ -2251,9 +2430,24 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
         }
         while let Ok(reply) = ctrl_rx.try_recv() {
             match reply {
-                ControlReply::MemoryList { playbooks, corrections } => {
+                ControlReply::MemoryList {
+                    playbooks,
+                    corrections,
+                    mistake_rules,
+                    skills,
+                } => {
                     st.memory_playbooks = playbooks;
                     st.memory_corrections = corrections;
+                    st.memory_mistake_rules = mistake_rules;
+                    st.memory_skills = skills;
+                    st.needs_push = true;
+                }
+                ControlReply::SkillExported(val) => {
+                    st.exported_skill_json = Some(val);
+                    st.needs_push = true;
+                }
+                ControlReply::ActionNotice(msg) => {
+                    st.action_ticker = msg;
                     st.needs_push = true;
                 }
                 ControlReply::VoiceSetDone { voice, error } => {
@@ -2545,8 +2739,20 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
             std::thread::sleep(Duration::from_millis(30));
         }
 
-        if st.needs_push || ((st.ptt_active || st.live_on || st.mic_testing) && st.last_ui_push.elapsed() >= Duration::from_millis(90)) {
+        if st.demo_recording {
+            let rs = win::recorder::status();
+            if !rs.recording {
+                st.demo_recording = false;
+                st.demo_step_count = 0;
+                st.needs_push = true;
+            } else if rs.step_count != st.demo_step_count {
+                st.demo_step_count = rs.step_count;
+                st.needs_push = true;
+            }
+        }
+        if st.needs_push || ((st.ptt_active || st.live_on || st.mic_testing || st.demo_recording) && st.last_ui_push.elapsed() >= Duration::from_millis(90)) {
             (st.on_snapshot)(st.snapshot());
+            st.exported_skill_json = None;
             st.needs_push = false;
             st.last_ui_push = Instant::now();
         }

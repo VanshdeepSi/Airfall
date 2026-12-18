@@ -57,7 +57,17 @@ class AutonomousExecutor:
             for k in ("wrong", "not that", "no,", "galat", "stop", "don't", "do not", "instead", "clicked the wrong")
         )
         if is_correction and self.attempt_log is not None:
-            entry = self.attempt_log.mark_last_feedback(clean)
+            entry = self.attempt_log.mark_last_rejected(clean)
+            async def _safe_undo() -> None:
+                try:
+                    await self.agent._run_batch(["press escape"])
+                except Exception:
+                    pass
+
+            try:
+                asyncio.get_running_loop().create_task(_safe_undo())
+            except Exception:
+                pass
             if self.memory is not None and entry is not None:
                 try:
                     asyncio.get_running_loop().create_task(
@@ -117,6 +127,27 @@ class AutonomousExecutor:
             return {"ok": False, "error": "no vision planner provider available for execute_goal"}
 
         try:
+            # Learned Skill Fast-Path: replay verified Teach-by-Demonstration skill before LLM loop
+            if self.memory is not None:
+                init_manifest = await self.grounder.fetch_manifest() if self.grounder is not None else None
+                init_app = ((init_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+                matched_skill = self.memory.match_learned_skill(init_app, clean_goal)
+                if matched_skill is not None:
+                    await self._set_ticker(init_app.title(), f"Running skill: {matched_skill['name']}")
+                    from .skills import replay_learned_skill
+
+                    sk_res = await replay_learned_skill(self.agent, matched_skill, memory_store=self.memory)
+                    if sk_res.get("ok"):
+                        return {
+                            "ok": True,
+                            "done": True,
+                            "via": "learned-skill",
+                            "skill": matched_skill["name"],
+                            "steps": sk_res.get("steps_executed", 0),
+                            "summary": f"Ran learned skill '{matched_skill['name']}'",
+                            "history": [f"Skill replay: {matched_skill['name']} ({sk_res.get('steps_executed', 0)} steps)"],
+                        }
+
             for step in range(1, cap + 1):
                 # Drain any mid-flight steering from the user.
                 steering_notes: list[str] = []
@@ -157,6 +188,7 @@ class AutonomousExecutor:
                     '- {"action":"hotkey","keys":["ctrl","l"]}\n'
                     '- {"action":"type_text","text":"...","press_enter":true,"expected_context":"Rahul"}\n'
                     '- {"action":"scroll_to_target","goal":"..."}\n'
+                    '- {"action":"navigate_to_target","goal":"30th slide"}\n'
                     '- {"action":"wait","ms":500}\n'
                     '- {"action":"done","summary":"Started voice call with Rahul"}\n'
                     '- {"action":"fail","reason":"why blocked"}\n'
@@ -314,12 +346,12 @@ class AutonomousExecutor:
                     history.append(f"Step {step}: type_text({txt[:20]!r}) -> ok={res.get('ok')}")
                     continue
 
-                if act == "scroll_to_target":
+                if act in {"scroll_to_target", "navigate_to_target"}:
                     sgoal = str(plan.get("goal") or "")
                     sdir = str(plan.get("direction") or "down")
-                    await self._set_ticker(last_app.title(), f"Scrolling to {sgoal[:24]}")
-                    res = await self.agent.tool_scroll_to_target(goal=sgoal, direction=sdir)
-                    history.append(f"Step {step}: scroll_to_target({sgoal!r}) -> found={res.get('found')}")
+                    await self._set_ticker(last_app.title(), f"Navigating to {sgoal[:24]}")
+                    res = await self.agent.tool_navigate_to_target(goal=sgoal, direction=sdir)
+                    history.append(f"Step {step}: {act}({sgoal!r}) -> found={res.get('found')} via={res.get('via', '')}")
                     continue
 
                 if act == "wait":

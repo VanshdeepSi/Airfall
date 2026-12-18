@@ -835,16 +835,28 @@
     <!-- Tab 2: Memory (SQLite memory.db) -->
     <div class="pane hidden" id="pane-memory">
       <div class="sec-head">
-        <span class="sec-title" id="mem-summary">Learned Rules &amp; Playbooks</span>
+        <span class="sec-title" id="mem-summary">Skills, Rules &amp; Playbooks</span>
         <div class="sec-actions">
+          <button class="btn" id="teach-btn" type="button">Teach</button>
           <button class="btn" id="mem-refresh-btn" type="button">Refresh</button>
           <button class="btn stop-btn" id="mem-clear-btn" type="button">Clear All</button>
         </div>
       </div>
 
       <div class="sec-head" style="margin-top:4px">
-        <span class="sec-title">Mistake Constraints</span>
+        <span class="sec-title">Learned Skills</span>
+        <div class="sec-actions">
+          <button class="btn" id="skill-record-btn" type="button">Record New Skill</button>
+          <button class="btn" id="skill-import-btn" type="button">Import .airfall</button>
+          <input id="skill-import-file" type="file" accept=".airfall,.json" class="hidden" />
+        </div>
       </div>
+      <div id="mem-skills-list"></div>
+
+      <div class="sec-head" style="margin-top:8px">
+        <span class="sec-title">Blocked Mistakes &amp; Rules</span>
+      </div>
+      <div id="mem-mistake-rules-list"></div>
       <div id="mem-corrections-list"></div>
 
       <div class="sec-head" style="margin-top:8px">
@@ -1372,14 +1384,67 @@ function populateVendorModels(vendor, availableModels, currentProvider, currentF
   }
 }
 
-function renderMemory(playbooks, corrections) {
+function renderMemory(playbooks, corrections, mistakeRules, skills) {
   const corrs = Array.isArray(corrections) ? corrections : [];
   const pbs = Array.isArray(playbooks) ? playbooks : [];
-  $("mem-summary").textContent = `${corrs.length} rules \u00b7 ${pbs.length} playbooks`;
+  const mrs = Array.isArray(mistakeRules) ? mistakeRules : [];
+  const sks = Array.isArray(skills) ? skills : [];
+  $("mem-summary").textContent = `${sks.length} skills \u00b7 ${mrs.length + corrs.length} rules \u00b7 ${pbs.length} playbooks`;
+
+  const skEl = $("mem-skills-list");
+  if (!sks.length) {
+    skEl.innerHTML = `<div class="muted">No learned skills yet. Click Teach or say &ldquo;watch how I do this&rdquo;.</div>`;
+  } else {
+    skEl.innerHTML = sks.map((sk) => `
+      <div class="mem-row">
+        <div class="mem-body">
+          <div class="mem-app">${escHtml(sk.app_process || "desktop")} \u00b7 ${Number(sk.verified_runs || 0)} runs</div>
+          <div class="mem-text">${escHtml(sk.name)}</div>
+          <div class="mem-meta">${(sk.steps || []).length} steps</div>
+        </div>
+        <div class="mem-btns">
+          <button class="btn primary" data-skill-run="${sk.id}" type="button">Run</button>
+          <button class="btn" data-skill-export="${sk.id}" type="button">Export .airfall</button>
+          <button class="btn stop-btn" data-skill-del="${sk.id}" type="button">Delete</button>
+        </div>
+      </div>`).join("");
+  }
+
+  const mrEl = $("mem-mistake-rules-list");
+  if (!mrs.length) {
+    mrEl.innerHTML = "";
+  } else {
+    mrEl.innerHTML = mrs.map((r) => {
+      const key = `mrule:${r.id}`;
+      const isEditing = editingMemoryKey === key;
+      const tgt = r.blocked_hotkey || r.blocked_uia_id || r.blocked_uia_name || (r.blocked_rel_x != null ? `rel(${Number(r.blocked_rel_x).toFixed(2)},${Number(r.blocked_rel_y).toFixed(2)})` : "target");
+      const body = isEditing
+        ? `<div style="display:flex;gap:6px;margin-top:3px">
+             <input class="field grow" id="edit-${key}" value="${escHtml(r.user_note || "")}" />
+             <button class="btn primary" data-mrule-save="${r.id}" type="button">Save</button>
+             <button class="btn" data-mem-cancel="1" type="button">Cancel</button>
+           </div>`
+        : `<div class="mem-text">${escHtml(r.user_note || ("Blocked " + tgt))}</div>
+           <div class="mem-meta">Firewall blocked: ${escHtml(tgt)} \u00b7 ${Number(r.hit_count || 0)} blocks</div>`;
+      return `
+        <div class="mem-row">
+          <div class="mem-body">
+            <div class="mem-app">${escHtml(r.app_process || "global")} \u00b7 ${escHtml(r.intent_signature || "scoped")}</div>
+            ${body}
+          </div>
+          <div class="mem-btns">
+            <button class="btn" data-mem-edit="${key}" type="button">Edit</button>
+            <button class="btn stop-btn" data-mrule-del="${r.id}" type="button">Delete</button>
+          </div>
+        </div>`;
+    }).join("");
+  }
 
   const corrEl = $("mem-corrections-list");
-  if (!corrs.length) {
-    corrEl.innerHTML = `<div class="muted">No learned mistake rules yet. Correct Airfall anytime to save a rule.</div>`;
+  if (!corrs.length && !mrs.length) {
+    corrEl.innerHTML = `<div class="muted">No blocked mistakes or rules yet. Correct Airfall anytime to lock a rule.</div>`;
+  } else if (!corrs.length) {
+    corrEl.innerHTML = "";
   } else {
     corrEl.innerHTML = corrs.map((c) => {
       const key = `rule:${c.id}`;
@@ -1436,6 +1501,28 @@ function renderMemory(playbooks, corrections) {
     }).join("");
   }
 
+  document.querySelectorAll("[data-skill-run]").forEach((btn) => {
+    btn.onclick = () => post({ type: "skill_run", id: Number(btn.dataset.skillRun) });
+  });
+  document.querySelectorAll("[data-skill-export]").forEach((btn) => {
+    btn.onclick = () => post({ type: "skill_export", id: Number(btn.dataset.skillExport) });
+  });
+  document.querySelectorAll("[data-skill-del]").forEach((btn) => {
+    btn.onclick = () => post({ type: "skill_delete", id: Number(btn.dataset.skillDel) });
+  });
+  document.querySelectorAll("[data-mrule-save]").forEach((btn) => {
+    btn.onclick = () => {
+      const id = Number(btn.dataset.mruleSave);
+      const inp = $("edit-mrule:" + id);
+      if (inp && inp.value.trim()) {
+        editingMemoryKey = null;
+        post({ type: "mistake_rule_update", id, text: inp.value.trim() });
+      }
+    };
+  });
+  document.querySelectorAll("[data-mrule-del]").forEach((btn) => {
+    btn.onclick = () => post({ type: "mistake_rule_delete", id: Number(btn.dataset.mruleDel) });
+  });
   document.querySelectorAll("[data-mem-pin]").forEach((btn) => {
     btn.onclick = () => {
       const [kind, id, flag] = btn.dataset.memPin.split(":");
@@ -1445,13 +1532,13 @@ function renderMemory(playbooks, corrections) {
   document.querySelectorAll("[data-mem-edit]").forEach((btn) => {
     btn.onclick = () => {
       editingMemoryKey = btn.dataset.memEdit;
-      renderMemory(pbs, corrs);
+      renderMemory(pbs, corrs, mrs, sks);
     };
   });
   document.querySelectorAll("[data-mem-cancel]").forEach((btn) => {
     btn.onclick = () => {
       editingMemoryKey = null;
-      renderMemory(pbs, corrs);
+      renderMemory(pbs, corrs, mrs, sks);
     };
   });
   document.querySelectorAll("[data-mem-save]").forEach((btn) => {
@@ -1557,7 +1644,24 @@ function render(s) {
   ticker.className = "ticker";
 
   const steps = Array.isArray(s.recent_steps) ? s.recent_steps : [];
-  if (s.confirm) {
+  if (s.demo_recording) {
+    ticker.classList.add("warn");
+    const cnt = Number(s.demo_step_count || 0);
+    msgEl.innerHTML = `<span class="crumb-cur">Recording demo</span> \u00b7 Click through once, then click Done <span class="mono" style="opacity:0.8">(${cnt} step${cnt === 1 ? "" : "s"} captured)</span>`;
+    const doneBtn = document.createElement("button");
+    doneBtn.className = "btn primary";
+    doneBtn.textContent = "Done";
+    doneBtn.onclick = () => {
+      const name = window.prompt("Save this learned skill as:", "");
+      if (name && name.trim()) post({ type: "demo_stop", name: name.trim(), save: true });
+      else post({ type: "demo_cancel" });
+    };
+    const cancelBtn = document.createElement("button");
+    cancelBtn.className = "btn stop-btn";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.onclick = () => post({ type: "demo_cancel" });
+    actEl.append(doneBtn, cancelBtn);
+  } else if (s.confirm) {
     ticker.classList.add("warn");
     msgEl.innerHTML = `<span class="crumb-cur">Confirm:</span> ${escHtml(s.confirm.summary)}`;
     const allow = document.createElement("button");
@@ -1660,7 +1764,20 @@ function render(s) {
   }
 
   // Memory, Provider & Voice UI
-  renderMemory(s.memory_playbooks, s.memory_corrections);
+  renderMemory(s.memory_playbooks, s.memory_corrections, s.memory_mistake_rules, s.memory_skills);
+  if (s.exported_skill_json && s.exported_skill_json.ok && s.exported_skill_json.json) {
+    const blob = new Blob([s.exported_skill_json.json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = s.exported_skill_json.filename || "skill.airfall";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  }
+  const teachBtn = $("teach-btn");
+  if (teachBtn) teachBtn.textContent = s.demo_recording ? "Stop Demo" : "Teach";
   renderVoices(s.voice_mode || "native_realtime", activeVendor, s.settings && s.settings.live_voice, s.voice_previewing);
 
   // Provider pills
@@ -1829,6 +1946,27 @@ document.querySelectorAll(".tab-btn").forEach((b) => {
 
 $("mem-refresh-btn").onclick = () => post({ type: "memory_refresh" });
 $("mem-clear-btn").onclick = () => post({ type: "memory_clear" });
+$("teach-btn").onclick = () => {
+  if (snap && snap.demo_recording) {
+    const name = window.prompt("Save this learned skill as:", "");
+    if (name && name.trim()) post({ type: "demo_stop", name: name.trim(), save: true });
+    else post({ type: "demo_cancel" });
+  } else {
+    post({ type: "demo_start" });
+  }
+};
+$("skill-record-btn").onclick = () => post({ type: "demo_start" });
+$("skill-import-btn").onclick = () => $("skill-import-file").click();
+$("skill-import-file").onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    const json = await file.text();
+    post({ type: "skill_import", json });
+  } finally {
+    e.target.value = "";
+  }
+};
 
 $("ob-dismiss-btn").onclick = () => {
   onboardingDismissed = true;

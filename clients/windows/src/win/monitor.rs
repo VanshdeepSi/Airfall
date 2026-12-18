@@ -22,6 +22,8 @@ use crate::hooks::{self, Pumped};
 
 static SINK: OnceLock<Mutex<Option<Sender<UserEvent>>>> = OnceLock::new();
 static PTT_SINK: OnceLock<Mutex<Option<Sender<PttEvent>>>> = OnceLock::new();
+static DEMO_SINK: OnceLock<Mutex<Option<Sender<DemoRawEvent>>>> = OnceLock::new();
+static DEMO_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ABORT_CB: OnceLock<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> = OnceLock::new();
 static LAST_ESC_MS: AtomicU64 = AtomicU64::new(0);
 static PTT_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -31,6 +33,43 @@ static PTT_MODS: AtomicU32 = AtomicU32::new(1); // bit0=Ctrl, bit1=Alt, bit2=Shi
 /// Set when GetMessageW fails on the hook thread (the hooks are gone).
 static LOST: AtomicBool = AtomicBool::new(false);
 static CLOCK: OnceLock<Instant> = OnceLock::new();
+
+#[derive(Debug, Clone)]
+pub enum DemoRawEvent {
+    MouseClick {
+        x: i32,
+        y: i32,
+        button: String,
+        modifiers: Vec<String>,
+        t_ms: u64,
+    },
+    KeyDown {
+        vk: u32,
+        scan: u32,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        t_ms: u64,
+    },
+}
+
+pub fn set_demo_sink(sink: Option<Sender<DemoRawEvent>>) {
+    let is_some = sink.is_some();
+    let lock = DEMO_SINK.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = lock.lock() {
+        *g = sink;
+    }
+    DEMO_ACTIVE.store(is_some, Ordering::SeqCst);
+}
+
+fn forward_demo(ev: DemoRawEvent) {
+    if let Some(lock) = DEMO_SINK.get()
+        && let Ok(g) = lock.try_lock()
+        && let Some(tx) = g.as_ref()
+    {
+        let _ = tx.send(ev);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PttEvent {
@@ -82,6 +121,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             let prev_ms = LAST_ESC_MS.swap(now_ms, Ordering::SeqCst);
             if prev_ms > 0 && now_ms.saturating_sub(prev_ms) <= 450 {
                 LAST_ESC_MS.store(0, Ordering::SeqCst);
+                super::recorder::abort_if_recording();
                 if let Some(lock) = ABORT_CB.get()
                     && let Ok(g) = lock.try_lock()
                     && let Some(cb) = g.as_ref().cloned()
@@ -89,6 +129,20 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                     cb();
                 }
             }
+        }
+        if is_down && DEMO_ACTIVE.load(Ordering::Relaxed) && k.dwExtraInfo != crate::keys::EXTRA_INFO {
+            let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } < 0;
+            let alt = unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } < 0;
+            let shift = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
+            let t_ms = CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64;
+            forward_demo(DemoRawEvent::KeyDown {
+                vk: k.vkCode,
+                scan: k.scanCode,
+                ctrl,
+                alt,
+                shift,
+                t_ms,
+            });
         }
         if PTT_ENABLED.load(Ordering::Relaxed)
             && k.dwExtraInfo != crate::keys::EXTRA_INFO
@@ -128,7 +182,37 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to an MSLLHOOKSTRUCT.
         let m = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        forward(hooks::mouse(wparam.0 as u32, m.dwExtraInfo, now()));
+        let msg = wparam.0 as u32;
+        if DEMO_ACTIVE.load(Ordering::Relaxed)
+            && m.dwExtraInfo != crate::keys::EXTRA_INFO
+            && matches!(msg, hooks::WM_LBUTTONDOWN | hooks::WM_RBUTTONDOWN | hooks::WM_MBUTTONDOWN)
+        {
+            let button = match msg {
+                hooks::WM_RBUTTONDOWN => "right",
+                hooks::WM_MBUTTONDOWN => "middle",
+                _ => "left",
+            }
+            .to_string();
+            let mut modifiers = Vec::new();
+            if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } < 0 {
+                modifiers.push("ctrl".into());
+            }
+            if unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } < 0 {
+                modifiers.push("alt".into());
+            }
+            if unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0 {
+                modifiers.push("shift".into());
+            }
+            let t_ms = CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64;
+            forward_demo(DemoRawEvent::MouseClick {
+                x: m.pt.x,
+                y: m.pt.y,
+                button,
+                modifiers,
+                t_ms,
+            });
+        }
+        forward(hooks::mouse(msg, m.dwExtraInfo, now()));
     }
     // SAFETY: as above.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }

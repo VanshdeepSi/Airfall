@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
-use super::{ax, capture, input, open, speech_stt};
+use super::{ax, capture, input, open, recorder, speech_stt};
 
 pub struct SidecarHandle {
     pub url: String,
@@ -194,6 +194,22 @@ struct OpenAppReq {
 }
 
 #[derive(Deserialize)]
+struct ScrollPaneReq {
+    manifest_id: Option<u64>,
+    pane_id: Option<u32>,
+    percent: Option<f64>,
+    direction: Option<String>,
+    #[serde(default = "default_true")]
+    large: bool,
+}
+
+#[derive(Deserialize)]
+struct SelectItemReq {
+    manifest_id: Option<u64>,
+    id: u32,
+}
+
+#[derive(Deserialize)]
 struct AudioTranscribeReq {
     wav_b64: String,
 }
@@ -326,6 +342,40 @@ fn handle_conn(mut stream: TcpStream, expected_token: &str) {
             },
             Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
         },
+        ("POST", "/v1/uia/scroll") => match serde_json::from_slice::<ScrollPaneReq>(&body) {
+            Ok(req) => match ax::scroll_manifest_pane(req.manifest_id, req.pane_id, req.percent, req.direction, req.large) {
+                Ok(res) => write_json(&mut stream, "200 OK", &serde_json::to_value(res).unwrap_or_else(|_| json!({"ok":true}))),
+                Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+            },
+            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+        },
+        ("POST", "/v1/uia/select_item") => match serde_json::from_slice::<SelectItemReq>(&body) {
+            Ok(req) => match ax::select_manifest_item(req.manifest_id, req.id) {
+                Ok(res) => write_json(&mut stream, "200 OK", &serde_json::to_value(res).unwrap_or_else(|_| json!({"ok":true}))),
+                Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+            },
+            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+        },
+        ("GET", "/v1/uia/element_at") => {
+            let x = query_param(query, "x").and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+            let y = query_param(query, "y").and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+            match ax::element_at_point(x, y) {
+                Ok(info) => write_json(&mut stream, "200 OK", &serde_json::to_value(info).unwrap_or_else(|_| json!({"ok":true}))),
+                Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+            }
+        }
+        ("POST", "/v1/demo/start") => match recorder::start() {
+            Ok(()) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "recording": true, "step_count": 0 })),
+            Err(e) => write_json(&mut stream, "500 Internal Server Error", &json!({ "ok": false, "error": e })),
+        },
+        ("POST", "/v1/demo/stop") => {
+            let steps = recorder::stop();
+            write_json(&mut stream, "200 OK", &json!({ "ok": true, "recording": false, "step_count": steps.len(), "steps": steps }));
+        }
+        ("GET", "/v1/demo/status") => {
+            let st = recorder::status();
+            write_json(&mut stream, "200 OK", &serde_json::to_value(st).unwrap_or_else(|_| json!({"recording": false, "step_count": 0, "steps": []})));
+        }
         ("POST", "/v1/capture/crop") => match serde_json::from_slice::<CropReq>(&body) {
             Ok(req) => match capture::capture_physical_crop(req.x, req.y, &req.coord_space, req.size, req.frame_w, req.frame_h) {
                 Ok(crop) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "crop": crop })),

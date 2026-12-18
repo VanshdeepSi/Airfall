@@ -222,6 +222,61 @@ class ShellClient:
             5.5,
         )
 
+    async def uia_scroll(
+        self,
+        *,
+        manifest_id: int | None = None,
+        pane_id: int | None = None,
+        percent: float | None = None,
+        direction: str | None = None,
+        large: bool = True,
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._request_sync,
+            "POST",
+            "/v1/uia/scroll",
+            {
+                "manifest_id": manifest_id,
+                "pane_id": pane_id,
+                "percent": percent,
+                "direction": direction,
+                "large": bool(large),
+            },
+            3.0,
+        )
+
+    async def uia_select_item(
+        self,
+        element_id: int,
+        *,
+        manifest_id: int | None = None,
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._request_sync,
+            "POST",
+            "/v1/uia/select_item",
+            {"manifest_id": manifest_id, "id": int(element_id)},
+            3.0,
+        )
+
+    async def uia_element_at(self, x: int, y: int) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._request_sync,
+            "GET",
+            f"/v1/uia/element_at?x={int(x)}&y={int(y)}",
+            None,
+            2.5,
+        )
+
+    async def demo_start(self) -> dict[str, Any]:
+        return await asyncio.to_thread(self._request_sync, "POST", "/v1/demo/start", {}, 2.5)
+
+    async def demo_stop(self) -> dict[str, Any]:
+        return await asyncio.to_thread(self._request_sync, "POST", "/v1/demo/stop", {}, 3.0)
+
+    async def demo_status(self) -> dict[str, Any]:
+        return await asyncio.to_thread(self._request_sync, "GET", "/v1/demo/status", None, 2.0)
+
     async def capture_crop(
         self,
         x: float,
