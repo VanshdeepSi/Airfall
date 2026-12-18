@@ -1,17 +1,37 @@
 import { CREATOR_CONFIG } from '../config/creator';
 
-const VOICE_PARAMS: Record<string, { freq: number; amp: number; speed: number }> = {
-  puck: { freq: 0.036, amp: 24, speed: 0.095 },
-  kore: { freq: 0.024, amp: 27, speed: 0.064 },
-  fenrir: { freq: 0.017, amp: 33, speed: 0.048 },
-  aoede: { freq: 0.028, amp: 25, speed: 0.072 },
-  zephyr: { freq: 0.032, amp: 20, speed: 0.086 },
+interface VoiceSpec {
+  freq: number;
+  amp: number;
+  speed: number;
+  rate: number;
+  pitch: number;
+}
+
+const VOICE_PARAMS: Record<string, VoiceSpec> = {
+  puck: { freq: 0.036, amp: 24, speed: 0.092, rate: 1.06, pitch: 1.08 },
+  kore: { freq: 0.024, amp: 27, speed: 0.062, rate: 0.98, pitch: 1.02 },
+  fenrir: { freq: 0.017, amp: 32, speed: 0.048, rate: 0.9, pitch: 0.8 },
+  aoede: { freq: 0.028, amp: 25, speed: 0.072, rate: 1.0, pitch: 1.04 },
+  zephyr: { freq: 0.032, amp: 21, speed: 0.084, rate: 0.92, pitch: 0.96 },
 };
 
-const LANG_LINES: Record<string, string> = {
-  en: '“Open browser and compare laptop prices”',
-  hi: '“स्क्रीन पर डाउनलोड बटन हाईलाइट करो”',
-  hinglish: '“Chrome kholo aur aaj ka weather dikhao”',
+const LANG_PHRASES: Record<string, { display: string; speak: string; langTag: string }> = {
+  en: {
+    display: '“Open browser and compare laptop prices”',
+    speak: 'Open browser and compare laptop prices.',
+    langTag: 'en-US',
+  },
+  hi: {
+    display: '“स्क्रीन पर डाउनलोड बटन हाईलाइट करो”',
+    speak: 'स्क्रीन पर डाउनलोड बटन हाईलाइट करो।',
+    langTag: 'hi-IN',
+  },
+  hinglish: {
+    display: '“Chrome kholo aur aaj ka weather dikhao”',
+    speak: 'Chrome kholo aur aaj ka weather dikhao.',
+    langTag: 'en-IN',
+  },
 };
 
 export function initVoiceAndClosing(): void {
@@ -28,13 +48,155 @@ export function initVoiceAndClosing(): void {
     else if (k === 'builtBy') el.textContent = `Built by ${CREATOR_CONFIG.name}`;
   });
 
-  // Living 3-Ribbon Layered Acoustic Voice Canvas
+  // 1. Voice Preview Player (Static MP3 + Web Audio AnalyserNode + speechSynthesis Fallback)
   const canvas = document.getElementById('ribbon-canvas') as HTMLCanvasElement | null;
   const ctx = canvas?.getContext('2d') ?? null;
   const sampleEl = document.getElementById('vc-sample');
+  const playBtn = document.getElementById('voice-play-btn') as HTMLButtonElement | null;
+  const playLabel = document.getElementById('voice-play-label');
+
   let curVoice = 'kore';
+  let curLang = 'en';
   let phase = 0;
   let pointerBoost = 1;
+
+  let isPlaying = false;
+  let speechSimActive = false;
+  let liveEnergy = 0.22; // gentle idle drift baseline
+
+  let audioCtx: AudioContext | null = null;
+  let analyser: AnalyserNode | null = null;
+  let analyserBuf: Uint8Array<ArrayBuffer> | null = null;
+  let currentAudio: HTMLAudioElement | null = null;
+  let currentSource: MediaElementAudioSourceNode | null = null;
+
+  function setPlayUi(playing: boolean): void {
+    isPlaying = playing;
+    playBtn?.classList.toggle('playing', playing);
+    if (playLabel) playLabel.textContent = playing ? 'Stop' : 'Play Preview';
+  }
+
+  function stopVoicePreview(): void {
+    speechSimActive = false;
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore unavailable TTS engines
+      }
+    }
+    if (currentAudio) {
+      try {
+        currentAudio.pause();
+        currentAudio.currentTime = 0;
+      } catch {
+        // Ignore audio cleanup issues
+      }
+      currentAudio = null;
+    }
+    if (currentSource) {
+      try {
+        currentSource.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      currentSource = null;
+    }
+    setPlayUi(false);
+  }
+
+  function fallbackSpeak(): void {
+    const line = LANG_PHRASES[curLang] || LANG_PHRASES.en;
+    const spec = VOICE_PARAMS[curVoice] || VOICE_PARAMS.kore;
+    if (!('speechSynthesis' in window)) {
+      speechSimActive = true;
+      setPlayUi(true);
+      globalThis.setTimeout(() => {
+        if (speechSimActive) stopVoicePreview();
+      }, 1600);
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(line.speak);
+      utt.lang = line.langTag;
+      utt.rate = spec.rate;
+      utt.pitch = spec.pitch;
+      const voices = window.speechSynthesis.getVoices();
+      const picked =
+        voices.find((v) => v.lang.toLowerCase() === line.langTag.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(line.langTag.slice(0, 2)));
+      if (picked) utt.voice = picked;
+      utt.onstart = () => {
+        speechSimActive = true;
+        setPlayUi(true);
+      };
+      utt.onend = () => stopVoicePreview();
+      utt.onerror = () => stopVoicePreview();
+      speechSimActive = true;
+      setPlayUi(true);
+      window.speechSynthesis.speak(utt);
+    } catch {
+      stopVoicePreview();
+    }
+  }
+
+  async function playVoicePreview(): Promise<void> {
+    stopVoicePreview();
+    const src = `./audio/voices/${curVoice}-${curLang}.mp3`;
+    const audio = new Audio(src);
+    audio.crossOrigin = 'anonymous';
+    currentAudio = audio;
+    setPlayUi(true);
+
+    audio.addEventListener('ended', () => {
+      if (currentAudio === audio) stopVoicePreview();
+    });
+    audio.addEventListener('error', () => {
+      if (currentAudio === audio) {
+        currentAudio = null;
+        fallbackSpeak();
+      }
+    });
+
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!audioCtx) {
+          audioCtx = new AudioCtx();
+        }
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+        if (!analyser) {
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 128;
+          analyser.smoothingTimeConstant = 0.78;
+          analyserBuf = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+        }
+        currentSource = audioCtx.createMediaElementSource(audio);
+        currentSource.connect(analyser);
+        analyser.connect(audioCtx.destination);
+      }
+    } catch {
+      // If Web Audio graph cannot attach, still allow HTMLAudioElement playback + envelope
+      speechSimActive = true;
+    }
+
+    try {
+      await audio.play();
+    } catch {
+      if (currentAudio === audio) {
+        currentAudio = null;
+        fallbackSpeak();
+      }
+    }
+  }
+
+  playBtn?.addEventListener('click', () => {
+    if (isPlaying) stopVoicePreview();
+    else void playVoicePreview();
+  });
 
   if (canvas && ctx) {
     const resize = () => {
@@ -49,7 +211,7 @@ export function initVoiceAndClosing(): void {
     window.addEventListener('resize', resize, { passive: true });
 
     canvas.addEventListener('pointerenter', () => {
-      pointerBoost = 1.35;
+      pointerBoost = 1.25;
     });
     canvas.addEventListener('pointerleave', () => {
       pointerBoost = 1;
@@ -60,13 +222,31 @@ export function initVoiceAndClosing(): void {
       const h = canvas.clientHeight || 116;
       const mid = h / 2;
       const p = VOICE_PARAMS[curVoice] || VOICE_PARAMS.kore;
-      if (!reduced) phase += p.speed;
+
+      // Sample real Web Audio energy or smooth speech envelope
+      let targetEnergy = 0.22; // calm gentle idle drift
+      if (isPlaying && analyser && analyserBuf && currentAudio && !currentAudio.paused) {
+        analyser.getByteFrequencyData(analyserBuf);
+        let sum = 0;
+        const bins = Math.min(28, analyserBuf.length);
+        for (let i = 0; i < bins; i++) sum += analyserBuf[i];
+        const norm = sum / (bins * 255);
+        targetEnergy = 0.35 + norm * 1.45;
+      } else if (isPlaying && speechSimActive) {
+        targetEnergy = 0.72 + Math.abs(Math.sin(phase * 1.9)) * 0.65;
+      }
+      liveEnergy += (targetEnergy - liveEnergy) * 0.16;
+
+      if (!reduced) {
+        const speedBoost = isPlaying ? 1.45 : 0.72;
+        phase += p.speed * speedBoost;
+      }
 
       ctx.clearRect(0, 0, w, h);
       const strands = [
-        { alpha: 0.92, mult: 1.0, off: 0, width: 1.9, freqMult: 1.0 },
-        { alpha: 0.48, mult: 0.78, off: 1.3, width: 1.4, freqMult: 1.18 },
-        { alpha: 0.24, mult: 0.56, off: 2.6, width: 1.1, freqMult: 0.85 },
+        { alpha: isPlaying ? 0.96 : 0.74, mult: 1.0, off: 0, width: 1.9, freqMult: 1.0 },
+        { alpha: isPlaying ? 0.56 : 0.36, mult: 0.78, off: 1.3, width: 1.4, freqMult: 1.18 },
+        { alpha: isPlaying ? 0.28 : 0.18, mult: 0.56, off: 2.6, width: 1.1, freqMult: 0.85 },
       ];
       for (const s of strands) {
         ctx.strokeStyle = `rgba(247, 246, 242, ${s.alpha})`;
@@ -80,6 +260,7 @@ export function initVoiceAndClosing(): void {
             Math.sin(x * p.freq * s.freqMult + phase + s.off) *
               p.amp *
               s.mult *
+              liveEnergy *
               pointerBoost *
               env *
               harmonic;
@@ -98,6 +279,7 @@ export function initVoiceAndClosing(): void {
       if (!b.dataset.vname) return;
       curVoice = b.dataset.vname;
       document.querySelectorAll('[data-vname]').forEach((x) => x.classList.toggle('active', x === b));
+      void playVoicePreview();
     });
   });
 
@@ -105,13 +287,25 @@ export function initVoiceAndClosing(): void {
     b.addEventListener('click', () => {
       const lang = b.dataset.vlang;
       if (!lang) return;
+      curLang = lang;
       document.querySelectorAll('[data-vlang]').forEach((x) => x.classList.toggle('active', x === b));
-      if (sampleEl && LANG_LINES[lang]) sampleEl.textContent = LANG_LINES[lang];
+      if (sampleEl && LANG_PHRASES[lang]) sampleEl.textContent = LANG_PHRASES[lang].display;
+      void playVoicePreview();
     });
   });
 
-  // Mini-Toolbar Simulate Correction Visualizer
-  document.getElementById('sim-fix-btn')?.addEventListener('click', () => {
+  // 2. Calm, Deliberate ~2.0s-per-Step Learning Simulation (Single Active Step Highlight)
+  const simBtn = document.getElementById('sim-fix-btn') as HTMLButtonElement | null;
+  let simTimers: number[] = [];
+
+  function clearSimTimers(): void {
+    for (const id of simTimers) window.clearTimeout(id);
+    simTimers = [];
+  }
+
+  simBtn?.addEventListener('click', () => {
+    clearSimTimers();
+
     const wrong = document.getElementById('ld-wrong');
     const right = document.getElementById('ld-right');
     const badBadge = document.getElementById('ld-badge-bad');
@@ -120,33 +314,73 @@ export function initVoiceAndClosing(): void {
     const status = document.getElementById('ld-status');
     const steps = [1, 2, 3].map((i) => document.getElementById(`lstep-${i}`));
 
-    steps.forEach((s) => s?.classList.remove('active'));
+    // Reset all visuals cleanly
+    steps.forEach((s, idx) => {
+      s?.classList.remove('is-active', 'is-done', 'is-final');
+      const num = s?.querySelector<HTMLElement>('.step-num');
+      if (num) num.textContent = String(idx + 1);
+      // Force reflow so 2s progress bar restarts cleanly
+      const bar = s?.querySelector<HTMLElement>('.step-progress');
+      if (bar) void bar.offsetWidth;
+    });
     wrong?.classList.remove('missed');
     right?.classList.remove('locked');
     badBadge?.classList.remove('visible');
     goodBadge?.classList.remove('visible');
     ltPath?.classList.remove('animate');
 
-    steps[0]?.classList.add('active');
+    simBtn.textContent = 'Simulating...';
+    simBtn.classList.add('busy');
+
+    // Step 1 (0 - 2.0s): Wrong button flagged calmly
+    steps[0]?.classList.add('is-active');
     wrong?.classList.add('missed');
     badBadge?.classList.add('visible');
-    if (status) status.textContent = 'Blocked missed button in local memory.';
+    if (status) status.textContent = 'Blocked in session';
 
-    window.setTimeout(() => {
-      steps[1]?.classList.add('active');
-      ltPath?.classList.add('animate');
-      if (status) status.textContent = 'Rerouting cleanly onto verified button...';
-    }, 320);
+    // Step 2 (2.0s - 4.0s): Step 1 settles with dot/check, Step 2 lights + arrow illuminates
+    simTimers.push(
+      window.setTimeout(() => {
+        steps[0]?.classList.remove('is-active');
+        steps[0]?.classList.add('is-done');
+        const n1 = steps[0]?.querySelector<HTMLElement>('.step-num');
+        if (n1) n1.textContent = '✓';
 
-    window.setTimeout(() => {
-      steps[2]?.classList.add('active');
-      right?.classList.add('locked');
-      goodBadge?.classList.add('visible');
-      if (status) status.textContent = 'Saved locally — 1st-try accuracy next time.';
-    }, 760);
+        steps[1]?.classList.add('is-active');
+        ltPath?.classList.add('animate');
+        if (status) status.textContent = 'Saved locally on your PC';
+      }, 2000),
+    );
+
+    // Step 3 (4.0s - 6.2s): Step 2 settles quietly, Step 3 locks Export gently
+    simTimers.push(
+      window.setTimeout(() => {
+        steps[1]?.classList.remove('is-active');
+        steps[1]?.classList.add('is-done');
+        const n2 = steps[1]?.querySelector<HTMLElement>('.step-num');
+        if (n2) n2.textContent = '✓';
+
+        steps[2]?.classList.add('is-active', 'is-final');
+        right?.classList.add('locked');
+        goodBadge?.classList.add('visible');
+        if (status) status.textContent = 'Locked for next time';
+      }, 4000),
+    );
+
+    // Complete (~6.2s): Restores crisp settled state and enables Replay
+    simTimers.push(
+      window.setTimeout(() => {
+        steps[2]?.classList.remove('is-active', 'is-final');
+        steps[2]?.classList.add('is-done');
+        const n3 = steps[2]?.querySelector<HTMLElement>('.step-num');
+        if (n3) n3.textContent = '✓';
+        simBtn.textContent = 'Replay';
+        simBtn.classList.remove('busy');
+      }, 6200),
+    );
   });
 
-  // 60s Free API Key Tabs
+  // 3. 60s Free API Key Tabs
   document.querySelectorAll<HTMLButtonElement>('[data-gtab]').forEach((tab) => {
     tab.addEventListener('click', () => {
       const k = tab.dataset.gtab;
@@ -156,7 +390,7 @@ export function initVoiceAndClosing(): void {
     });
   });
 
-  // Tactile Keycaps + Real Esc
+  // 4. Tactile Keycaps + Real Esc
   const toastEl = document.getElementById('sc-toast');
   const escRow = document.getElementById('sc-esc-row');
   const triggerRow = (row: HTMLElement) => {
@@ -171,7 +405,7 @@ export function initVoiceAndClosing(): void {
     if (ev.key === 'Escape' && escRow) triggerRow(escRow);
   });
 
-  // FAQ Accordion
+  // 5. FAQ Accordion
   document.querySelectorAll<HTMLElement>('.faq-item .faq-q').forEach((btn) => {
     btn.addEventListener('click', () => {
       const item = btn.closest('.faq-item');
@@ -182,7 +416,7 @@ export function initVoiceAndClosing(): void {
     });
   });
 
-  // Download Tabs & Copy
+  // 6. Download Tabs & Copy
   document.querySelectorAll<HTMLButtonElement>('[data-dl]').forEach((tab) => {
     tab.addEventListener('click', () => {
       const k = tab.dataset.dl;
@@ -208,7 +442,7 @@ export function initVoiceAndClosing(): void {
     });
   }
 
-  // Magnetic CTA Pull
+  // 7. Magnetic CTA Pull
   if (!reduced) {
     document.querySelectorAll<HTMLElement>('.magnetic-btn').forEach((btn) => {
       btn.addEventListener('pointermove', (ev) => {

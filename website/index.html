@@ -474,7 +474,16 @@
         <div class="voice-grid">
           <div class="voice-card">
             <div class="vc-top">
-              <span>PICK VOICE &amp; LANGUAGE</span>
+              <div class="vc-left-head">
+                <span>PICK VOICE &amp; LANGUAGE</span>
+                <button type="button" class="voice-play-btn" id="voice-play-btn" aria-label="Play voice preview">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M2.5 6H5.5L9.5 2.75V13.25L5.5 10H2.5V6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+                    <path d="M12 5.2C12.9 6.1 13.4 7.0 13.4 8.0C13.4 9.0 12.9 9.9 12 10.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                  </svg>
+                  <span id="voice-play-label">Play Preview</span>
+                </button>
+              </div>
               <div class="vc-langs" role="group" aria-label="Language toggle">
                 <button type="button" class="active" data-vlang="en">English</button>
                 <button type="button" data-vlang="hi">&#2361;&#2367;&#2344;&#2381;&#2342;&#2368;</button>
@@ -508,17 +517,17 @@
               <div class="lt-row">
                 <div class="lt-item">
                   <button type="button" class="lt-btn" id="ld-wrong">Video</button>
-                  <span class="lt-badge bad" id="ld-badge-bad">Blocked in local memory</span>
+                  <span class="lt-badge bad" id="ld-badge-bad">Blocked in session</span>
                 </div>
                 <svg class="lt-reroute-svg" viewBox="0 0 96 32" fill="none" aria-hidden="true">
                   <path id="lt-path" d="M4 16 C32 2, 64 2, 92 16" stroke="#22C55E" stroke-width="2" stroke-dasharray="140" stroke-dashoffset="140" stroke-linecap="round"/>
                 </svg>
                 <div class="lt-item">
                   <button type="button" class="lt-btn" id="ld-right">Export</button>
-                  <span class="lt-badge good" id="ld-badge-good">Saved &middot; 1st-try lock</span>
+                  <span class="lt-badge good" id="ld-badge-good">Locked for next time</span>
                 </div>
               </div>
-              <div class="lt-caption" id="ld-status">Click Simulate Correction to watch Airfall block a missed icon and lock the fix locally.</div>
+              <div class="lt-caption" id="ld-status">Click Simulate Correction to see how Airfall adjusts and remembers.</div>
             </div>
 
             <div class="learn-steps">
@@ -528,6 +537,7 @@
                   <strong>You correct a click once.</strong>
                   <span>Airfall blocks the wrong target in the active session right away.</span>
                 </div>
+                <span class="step-progress"></span>
               </div>
               <div class="learn-step" id="lstep-2">
                 <span class="step-num">2</span>
@@ -535,6 +545,7 @@
                   <strong>Airfall saves the fix locally on your PC.</strong>
                   <span>The verified button label and rule stay on your Windows drive.</span>
                 </div>
+                <span class="step-progress"></span>
               </div>
               <div class="learn-step" id="lstep-3">
                 <span class="step-num">3</span>
@@ -542,6 +553,7 @@
                   <strong>Next time, it nails the exact button on try one.</strong>
                   <span>Saved locally &mdash; 1st-try accuracy next time.</span>
                 </div>
+                <span class="step-progress"></span>
               </div>
             </div>
           </div>
