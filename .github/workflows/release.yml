@@ -60,13 +60,14 @@ jobs:
       - name: Build standalone Python brain environment
         shell: pwsh
         run: |
-          python -m pip install --upgrade pip uv
-          uv python install 3.12 --install-dir build\py-base
-          $PyBase = Get-ChildItem build\py-base -Directory | Select-Object -First 1 -ExpandProperty FullName
-          Copy-Item -Recurse -Force $PyBase build\python
-          & .\build\python\python.exe -m ensurepip --upgrade
-          & .\build\python\python.exe -m pip install --upgrade pip
-          & .\build\python\python.exe -m pip install .
+          if (-not $env:pythonLocation -or -not (Test-Path $env:pythonLocation)) {
+            throw "pythonLocation env var missing from actions/setup-python"
+          }
+          if (Test-Path build\python) { Remove-Item -Recurse -Force build\python }
+          Copy-Item -Recurse -Force $env:pythonLocation build\python
+          & .\build\python\python.exe -m pip install --disable-pip-version-check --upgrade pip
+          & .\build\python\python.exe -m pip install --disable-pip-version-check ".[voice]" "numpy==2.5.5"
+          & .\build\python\python.exe -c "import freefall, sounddevice, numpy; print('bundle-python-ok')"
 
       - name: Package Airfall.exe, portable ZIP, installer (if Inno Setup available), and SHA256SUMS
         shell: pwsh

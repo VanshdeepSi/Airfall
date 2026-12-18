@@ -296,6 +296,7 @@ export function initHeroDesktop(): void {
     restart();
   });
 
+  window.addEventListener('resize', () => applyScenario(cur), { passive: true });
   applyScenario('weather');
   restart();
 }
