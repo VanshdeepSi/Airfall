@@ -287,10 +287,10 @@ img, svg { display: block; max-width: 100%; }
   left: 0;
   top: 0;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   letter-spacing: 0.03em;
-  color: rgba(15, 16, 19, 0.42);
-  background: rgba(246, 246, 242, 0.85);
+  color: rgba(15, 16, 19, 0.34);
+  background: rgba(246, 246, 242, 0.9);
   padding: 1px 5px;
   border-radius: 3px;
   white-space: nowrap;
@@ -1036,6 +1036,7 @@ img, svg { display: block; max-width: 100%; }
 
 /* ---------- Shared Section Styling ---------- */
 .sec-head { max-width: 680px; margin-bottom: 34px; }
+.sec-head.showcase-head { max-width: 920px; margin: 0 auto 38px; text-align: center; }
 .sec-kicker {
   display: block;
   font-family: var(--font-mono);

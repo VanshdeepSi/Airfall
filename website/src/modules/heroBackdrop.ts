@@ -38,32 +38,32 @@ export function initHeroBackdrop(): void {
       gsap.fromTo(
         words,
         { yPercent: 108, opacity: 0 },
-        { yPercent: 0, opacity: 1, duration: 0.9, ease: 'power4.out', stagger: 0.1, delay: 0.08 },
+        { yPercent: 0, opacity: 1, duration: 0.85, ease: 'power4.out', stagger: 0.1, delay: 0.08, clearProps: 'transform' },
       );
     }
-    if (capsuleWrap) {
+    if (capsule) {
       gsap.fromTo(
-        capsuleWrap,
-        { y: 26, opacity: 0, scale: 0.97 },
-        { y: 0, opacity: 1, scale: 1, duration: 1.0, ease: 'power3.out', delay: 0.24 },
+        capsule,
+        { opacity: 0, scale: 0.97 },
+        { opacity: 1, scale: 1, duration: 0.85, ease: 'power3.out', delay: 0.16, clearProps: 'opacity,scale' },
       );
     }
   }
 
-  // ---- 2. Signature Scroll Transition ("The Airfall Descent") ----
+  // ---- 2. Subtle Grounded Scroll Parallax (NEVER fade hero out!) ----
   if (!reduced && capsuleWrap) {
     const mm = gsap.matchMedia();
     mm.add('(min-width: 900px)', () => {
       const tween = gsap.to(capsuleWrap, {
-        y: 110,
-        scale: 0.9,
-        opacity: 0,
+        y: 52,
+        scale: 0.97,
         ease: 'none',
+        immediateRender: false,
         scrollTrigger: {
           trigger: '#hero',
           start: 'top top',
-          end: '75% top',
-          scrub: 0.55,
+          end: 'bottom top',
+          scrub: 0.45,
         },
       });
       return () => tween.kill();
@@ -219,10 +219,28 @@ export function initHeroBackdrop(): void {
     sgDist?.classList.remove('visible');
   };
 
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (window.scrollY > 40) {
+        hideGuides();
+      }
+      if (window.scrollY > 120) {
+        autoCursor?.classList.remove('visible');
+        if (autoTrail) autoTrail.style.opacity = '0';
+      }
+    },
+    { passive: true },
+  );
+
   hero.addEventListener(
     'pointermove',
     (ev) => {
       if (ev.pointerType === 'touch') return;
+      if (window.scrollY > 60) {
+        hideGuides();
+        return;
+      }
       const hr = hero.getBoundingClientRect();
       const mx = ev.clientX - hr.left;
       const my = ev.clientY - hr.top;
@@ -337,7 +355,7 @@ export function initHeroBackdrop(): void {
   if (!reduced && autoCursor && capsuleWrap && capsule) {
     let flightId: number | null = null;
     const runCursorSweep = () => {
-      if (!heroVisible || !capsuleWrap || !autoCursor) return;
+      if (!heroVisible || !capsuleWrap || !autoCursor || window.scrollY > 90) return;
       const hr = hero.getBoundingClientRect();
       const cr = capsule.getBoundingClientRect();
       if (hr.width < 640 || cr.width < 100) return;
