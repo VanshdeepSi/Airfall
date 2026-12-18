@@ -294,7 +294,78 @@ export function initVoiceAndClosing(): void {
     });
   });
 
-  // 2. Calm, Deliberate ~2.0s-per-Step Learning Simulation (Single Active Step Highlight)
+  // 2. Calm, Deliberate ~2.0s-per-Step Simulation (Mistake Firewall | Teach Once .airfall)
+  type LearnMode = 'firewall' | 'teach';
+  const LEARN_COPY: Record<
+    LearnMode,
+    {
+      btn: string;
+      leftBtn: string;
+      rightBtn: string;
+      badBadge: string;
+      goodBadge: string;
+      idleCaption: string;
+      stepCaptions: [string, string, string];
+      steps: { title: string; desc: string }[];
+    }
+  > = {
+    firewall: {
+      btn: 'Simulate Correction',
+      leftBtn: 'Video',
+      rightBtn: 'Export',
+      badBadge: 'Blocked in SQLite',
+      goodBadge: 'Locked for next time',
+      idleCaption: 'Code-Level Mistake Firewall blocks rejected clicks in local SQLite before execution.',
+      stepCaptions: [
+        'Blocked in local SQLite before click execution',
+        'Rule scoped to app & task intent',
+        'Rerouted cleanly on try one',
+      ],
+      steps: [
+        {
+          title: 'You reject a click once.',
+          desc: 'Code-Level Mistake Firewall blocks that exact control before execution.',
+        },
+        {
+          title: 'Rule saves deterministically in local SQLite.',
+          desc: 'Scoped to app & task intent — not just a prompt suggestion.',
+        },
+        {
+          title: 'Next time, Airfall reroutes on try one.',
+          desc: 'Never repeats the same rejected click across future sessions.',
+        },
+      ],
+    },
+    teach: {
+      btn: 'Simulate Demo',
+      leftBtn: 'Record',
+      rightBtn: '.airfall',
+      badBadge: '3 clicks captured',
+      goodBadge: 'Replays anywhere',
+      idleCaption: 'Tell Airfall "watch how I do this", click once, and save a portable .airfall skill.',
+      stepCaptions: [
+        'Watch Me Do It · capturing UIA anchors & relative coords',
+        'Saved as portable .airfall skill in SQLite',
+        'Replayed accurately on moved or resized window',
+      ],
+      steps: [
+        {
+          title: 'Watch Me Do It.',
+          desc: 'Click through a workflow once while Airfall captures UIA controls and relative anchors.',
+        },
+        {
+          title: 'Save a portable .airfall skill.',
+          desc: 'Auto-cleans accidental double-clicks and stores variable inputs as parameters.',
+        },
+        {
+          title: 'Replay anywhere — even moved windows.',
+          desc: 'UIA selectors with relative-coordinate fallback hit the right button after resize.',
+        },
+      ],
+    },
+  };
+
+  let curLearnMode: LearnMode = 'firewall';
   const simBtn = document.getElementById('sim-fix-btn') as HTMLButtonElement | null;
   let simTimers: number[] = [];
 
@@ -303,9 +374,9 @@ export function initVoiceAndClosing(): void {
     simTimers = [];
   }
 
-  simBtn?.addEventListener('click', () => {
+  function resetLearnCard(mode: LearnMode): void {
     clearSimTimers();
-
+    const copy = LEARN_COPY[mode];
     const wrong = document.getElementById('ld-wrong');
     const right = document.getElementById('ld-right');
     const badBadge = document.getElementById('ld-badge-bad');
@@ -314,12 +385,27 @@ export function initVoiceAndClosing(): void {
     const status = document.getElementById('ld-status');
     const steps = [1, 2, 3].map((i) => document.getElementById(`lstep-${i}`));
 
-    // Reset all visuals cleanly
+    if (wrong) wrong.textContent = copy.leftBtn;
+    if (right) right.textContent = copy.rightBtn;
+    if (badBadge) badBadge.textContent = copy.badBadge;
+    if (goodBadge) goodBadge.textContent = copy.goodBadge;
+    if (status) status.textContent = copy.idleCaption;
+    if (simBtn) {
+      simBtn.textContent = copy.btn;
+      simBtn.classList.remove('busy');
+    }
+
+    copy.steps.forEach((st, idx) => {
+      const t = document.getElementById(`lstep-${idx + 1}-title`);
+      const d = document.getElementById(`lstep-${idx + 1}-desc`);
+      if (t) t.textContent = st.title;
+      if (d) d.textContent = st.desc;
+    });
+
     steps.forEach((s, idx) => {
       s?.classList.remove('is-active', 'is-done', 'is-final');
       const num = s?.querySelector<HTMLElement>('.step-num');
       if (num) num.textContent = String(idx + 1);
-      // Force reflow so 2s progress bar restarts cleanly
       const bar = s?.querySelector<HTMLElement>('.step-progress');
       if (bar) void bar.offsetWidth;
     });
@@ -328,17 +414,43 @@ export function initVoiceAndClosing(): void {
     badBadge?.classList.remove('visible');
     goodBadge?.classList.remove('visible');
     ltPath?.classList.remove('animate');
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('[data-learn-tab]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const mode = tab.dataset.learnTab as LearnMode | undefined;
+      if (!mode || !(mode in LEARN_COPY)) return;
+      curLearnMode = mode;
+      document.querySelectorAll<HTMLButtonElement>('[data-learn-tab]').forEach((b) => {
+        const active = b === tab;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      resetLearnCard(mode);
+    });
+  });
+
+  simBtn?.addEventListener('click', () => {
+    resetLearnCard(curLearnMode);
+    const copy = LEARN_COPY[curLearnMode];
+    const wrong = document.getElementById('ld-wrong');
+    const right = document.getElementById('ld-right');
+    const badBadge = document.getElementById('ld-badge-bad');
+    const goodBadge = document.getElementById('ld-badge-good');
+    const ltPath = document.getElementById('lt-path');
+    const status = document.getElementById('ld-status');
+    const steps = [1, 2, 3].map((i) => document.getElementById(`lstep-${i}`));
 
     simBtn.textContent = 'Simulating...';
     simBtn.classList.add('busy');
 
-    // Step 1 (0 - 2.0s): Wrong button flagged calmly
+    // Step 1 (0 - 2.0s)
     steps[0]?.classList.add('is-active');
-    wrong?.classList.add('missed');
+    if (curLearnMode === 'firewall') wrong?.classList.add('missed');
     badBadge?.classList.add('visible');
-    if (status) status.textContent = 'Blocked in session';
+    if (status) status.textContent = copy.stepCaptions[0];
 
-    // Step 2 (2.0s - 4.0s): Step 1 settles with dot/check, Step 2 lights + arrow illuminates
+    // Step 2 (2.0s - 4.0s)
     simTimers.push(
       window.setTimeout(() => {
         steps[0]?.classList.remove('is-active');
@@ -348,11 +460,11 @@ export function initVoiceAndClosing(): void {
 
         steps[1]?.classList.add('is-active');
         ltPath?.classList.add('animate');
-        if (status) status.textContent = 'Saved locally on your PC';
+        if (status) status.textContent = copy.stepCaptions[1];
       }, 2000),
     );
 
-    // Step 3 (4.0s - 6.2s): Step 2 settles quietly, Step 3 locks Export gently
+    // Step 3 (4.0s - 6.2s)
     simTimers.push(
       window.setTimeout(() => {
         steps[1]?.classList.remove('is-active');
@@ -363,11 +475,11 @@ export function initVoiceAndClosing(): void {
         steps[2]?.classList.add('is-active', 'is-final');
         right?.classList.add('locked');
         goodBadge?.classList.add('visible');
-        if (status) status.textContent = 'Locked for next time';
+        if (status) status.textContent = copy.stepCaptions[2];
       }, 4000),
     );
 
-    // Complete (~6.2s): Restores crisp settled state and enables Replay
+    // Complete (~6.2s)
     simTimers.push(
       window.setTimeout(() => {
         steps[2]?.classList.remove('is-active', 'is-final');
