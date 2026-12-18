@@ -13,7 +13,7 @@ interface ScenarioSpec {
 
 const SCENARIOS: Record<string, ScenarioSpec> = {
   weather: {
-    cmd: '"Check weather & open notes"',
+    cmd: 'Check weather & take notes',
     mode: 'drive',
     mic: true,
     appTitle: 'Edge — Regional Weather Forecast',
@@ -23,7 +23,6 @@ const SCENARIOS: Record<string, ScenarioSpec> = {
       { text: 'Weekly Wind Pattern Sheet.csv', tag: 'Synced' },
       { text: 'Q4_Summary_Highlights.pdf', tag: 'PDF' },
       { text: 'Regional_Rainfall_Totals.xlsx', tag: 'Sheet' },
-      { text: 'Coastal_Temperature_Index.csv', tag: 'CSV' },
     ],
     notesFocused: true,
     notes: [
@@ -34,7 +33,7 @@ const SCENARIOS: Record<string, ScenarioSpec> = {
     statusText: 'Weather checked & Notes updated',
   },
   guide: {
-    cmd: '"Highlight Export without clicking"',
+    cmd: 'Highlight Export (Guide)',
     mode: 'guide',
     mic: false,
     appTitle: 'Analytics Studio — Monthly Overview',
@@ -54,7 +53,7 @@ const SCENARIOS: Record<string, ScenarioSpec> = {
     statusText: 'Guide locked — zero click taken',
   },
   select: {
-    cmd: '"Jump to Q4 Summary & select 3 files"',
+    cmd: 'Jump to Q4 & select 3 files',
     mode: 'drive',
     mic: false,
     appTitle: 'Files — Work / Deliverables',
@@ -67,14 +66,14 @@ const SCENARIOS: Record<string, ScenarioSpec> = {
     ],
     notesFocused: false,
     notes: [
-      'Scrolled past top items to Q4 Summary',
+      'Scrolled smoothly to Q4 Summary',
       'Ctrl+Click held cleanly across 3 items',
     ],
     targetType: 'multi',
     statusText: 'Ctrl+Click: 3 selected',
   },
   hinglish: {
-    cmd: '"Naya note banao aur tasks likho"',
+    cmd: 'Naya note banao aur tasks likho',
     mode: 'drive',
     mic: true,
     appTitle: 'Browser — Sprint Planning',
@@ -87,8 +86,7 @@ const SCENARIOS: Record<string, ScenarioSpec> = {
     notesFocused: true,
     notes: [
       '• Publish installer release build',
-      '• Check Hindi + Hinglish voice accents',
-      '• Update repo quick-start steps',
+      '• Verify Hindi & Hinglish voice',
     ],
     targetType: 'notes',
     statusText: 'Hinglish voice typed to Notes',
@@ -102,7 +100,8 @@ export function initHeroDesktop(): void {
   const capsule = monitor?.querySelector<HTMLElement>('[data-depth="capsule"]') ?? null;
   const workspace = monitor?.querySelector<HTMLElement>('[data-depth="windows"]') ?? null;
 
-  const cmdEl = document.getElementById('hero-cmd');
+  const formEl = document.getElementById('hero-command-form');
+  const promptInput = document.getElementById('hero-prompt-input') as HTMLInputElement | null;
   const eqEl = document.getElementById('hero-eq');
   const micEl = document.getElementById('hero-mic');
   const modesWrap = document.getElementById('hero-modes');
@@ -121,7 +120,6 @@ export function initHeroDesktop(): void {
   const cursor = document.getElementById('hero-cursor');
   const trailPath = document.getElementById('hero-trail-path');
 
-  // 3-layer spatial depth on pointer movement inside hero monitor
   if (!reduced && monitor && workspace && capsule && wallpaper) {
     monitor.addEventListener(
       'pointermove',
@@ -131,7 +129,7 @@ export function initHeroDesktop(): void {
         const ny = (ev.clientY - (r.top + r.height / 2)) / (r.height / 2);
         wallpaper.style.transform = `translate3d(${(-nx * 8).toFixed(1)}px, ${(-ny * 6).toFixed(1)}px, 0)`;
         workspace.style.transform = `translate3d(${(nx * 4).toFixed(1)}px, ${(ny * 3).toFixed(1)}px, 0)`;
-        capsule.style.transform = `translate3d(${(nx * 10).toFixed(1)}px, ${(ny * 6).toFixed(1)}px, 0)`;
+        capsule.style.transform = `translate3d(${(nx * 9).toFixed(1)}px, ${(ny * 5).toFixed(1)}px, 0)`;
       },
       { passive: true },
     );
@@ -142,7 +140,6 @@ export function initHeroDesktop(): void {
     });
   }
 
-  // Click-anywhere micro ripple inside desktop workspace
   workspace?.addEventListener('click', (ev) => {
     if (!ripple) return;
     const r = workspace.getBoundingClientRect();
@@ -158,9 +155,9 @@ export function initHeroDesktop(): void {
     cursor.style.transform = `translate3d(${toX.toFixed(1)}px, ${toY.toFixed(1)}px, 0)`;
     if (trailPath) {
       const sx = Math.max(24, toX - 130);
-      const sy = Math.max(24, toY - 50);
-      const cx = (sx + toX) * 0.5 + 28;
-      const cy = Math.min(sy, toY) - 24;
+      const sy = Math.max(24, toY - 46);
+      const cx = (sx + toX) * 0.5 + 26;
+      const cy = Math.min(sy, toY) - 22;
       trailPath.setAttribute('d', `M${sx.toFixed(0)} ${sy.toFixed(0)} Q${cx.toFixed(0)} ${cy.toFixed(0)} ${toX.toFixed(0)} ${toY.toFixed(0)}`);
     }
     if (doClick && ripple) {
@@ -172,17 +169,19 @@ export function initHeroDesktop(): void {
     }
   }
 
-  function applyScenario(key: string): void {
+  function applyScenario(key: string, customLabel?: string): void {
     const s = SCENARIOS[key];
     if (!s) return;
 
-    document.querySelectorAll<HTMLButtonElement>('.demo-chip').forEach((c) => {
+    document.querySelectorAll<HTMLButtonElement>('.dock-chip').forEach((c) => {
       const active = c.dataset.scenario === key;
       c.classList.toggle('active', active);
       c.setAttribute('aria-selected', String(active));
     });
 
-    if (cmdEl) cmdEl.textContent = s.cmd;
+    if (promptInput && document.activeElement !== promptInput) {
+      promptInput.value = customLabel || s.cmd;
+    }
     if (eqEl) eqEl.classList.toggle('live', s.mic);
     if (micEl) micEl.classList.toggle('on', s.mic);
     if (modesWrap) {
@@ -209,19 +208,23 @@ export function initHeroDesktop(): void {
     }
 
     if (statusChip) {
-      statusChip.textContent = s.statusText;
+      statusChip.textContent = customLabel ? `Executed: "${customLabel}"` : s.statusText;
       statusChip.classList.add('visible');
     }
 
     requestAnimationFrame(() => {
       if (!workspace) return;
       const wr = workspace.getBoundingClientRect();
+      const vw = Math.max(1, Math.round(wr.width));
+      const vh = Math.max(1, Math.round(wr.height));
+      guideSvg?.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
+      document.getElementById('hero-trail-svg')?.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
 
       const isGuide = s.targetType === 'export' || key === 'guide';
       guideSvg?.classList.toggle('visible', isGuide);
       guidePill?.classList.toggle('visible', isGuide);
 
-      if (key === 'guide' && exportBtn) {
+      if (isGuide && exportBtn) {
         const br = exportBtn.getBoundingClientRect();
         const cx = br.left - wr.left + br.width / 2;
         const cy = br.top - wr.top + br.height / 2;
@@ -230,14 +233,13 @@ export function initHeroDesktop(): void {
           guideCircle.setAttribute('cy', cy.toFixed(1));
         }
         if (guideArrow) {
-          guideArrow.setAttribute('d', `M${(cx - 56).toFixed(1)} ${(cy + 36).toFixed(1)} L${(cx - 24).toFixed(1)} ${(cy + 14).toFixed(1)}`);
+          guideArrow.setAttribute('d', `M${(cx - 54).toFixed(1)} ${(cy + 34).toFixed(1)} L${(cx - 22).toFixed(1)} ${(cy + 14).toFixed(1)}`);
         }
         if (guidePill) {
-          guidePill.style.left = `${Math.max(12, cx - 108).toFixed(1)}px`;
-          guidePill.style.top = `${(cy + 34).toFixed(1)}px`;
+          guidePill.style.left = `${Math.max(12, cx - 104).toFixed(1)}px`;
+          guidePill.style.top = `${(cy + 32).toFixed(1)}px`;
         }
-        // Cursor stays parked in Guide mode
-        moveCursor(210, 236, false);
+        moveCursor(210, 214, false);
       } else if (key === 'select') {
         const target = listArea?.querySelector<HTMLElement>('[data-item="2"]');
         if (target) {
@@ -246,7 +248,7 @@ export function initHeroDesktop(): void {
         }
       } else if (key === 'hinglish' && appNotes) {
         const nr = appNotes.getBoundingClientRect();
-        moveCursor(nr.left - wr.left + nr.width * 0.55, nr.top - wr.top + 88, true);
+        moveCursor(nr.left - wr.left + nr.width * 0.55, nr.top - wr.top + 86, true);
       } else if (addressEl) {
         const ar = addressEl.getBoundingClientRect();
         moveCursor(ar.left - wr.left + ar.width * 0.45, ar.top - wr.top + ar.height / 2, true);
@@ -262,13 +264,14 @@ export function initHeroDesktop(): void {
     if (timer) window.clearInterval(timer);
     if (reduced) return;
     timer = window.setInterval(() => {
+      if (document.activeElement === promptInput) return;
       const next = keys[(keys.indexOf(cur) + 1) % keys.length];
       cur = next;
       applyScenario(next);
     }, 6200);
   };
 
-  document.querySelectorAll<HTMLButtonElement>('.demo-chip').forEach((chip) => {
+  document.querySelectorAll<HTMLButtonElement>('.dock-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       if (chip.dataset.scenario) {
         cur = chip.dataset.scenario;
@@ -276,6 +279,21 @@ export function initHeroDesktop(): void {
         restart();
       }
     });
+  });
+
+  // Live Custom Prompt Typing Inside Hero Pill
+  formEl?.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const raw = (promptInput?.value || '').trim();
+    const q = raw.toLowerCase();
+    let matched: string = 'weather';
+    if (q.includes('export') || q.includes('guide') || q.includes('highlight')) matched = 'guide';
+    else if (q.includes('select') || q.includes('file') || q.includes('q4') || q.includes('scroll')) matched = 'select';
+    else if (q.includes('note') || q.includes('naya') || q.includes('likho') || q.includes('hinglish')) matched = 'hinglish';
+    cur = matched;
+    promptInput?.blur();
+    applyScenario(matched, raw || undefined);
+    restart();
   });
 
   applyScenario('weather');

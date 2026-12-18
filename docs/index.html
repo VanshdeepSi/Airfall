@@ -105,13 +105,13 @@
     ]
   }
   </script>
-  <script type="module" crossorigin src="./assets/index-B-WZZhbF.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CNoCQ_3Y.css">
+  <script type="module" crossorigin src="./assets/index-oGEFJCmS.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-B9CmIc-o.css">
 </head>
 <body>
-  <!-- Floating Top Navigation Pill -->
-  <header class="top-nav-wrap">
-    <div class="top-pill">
+  <!-- Full-Width 56px Frosted Sticky Header (Zero Overlapping Text) -->
+  <header class="sticky-nav" id="sticky-nav">
+    <div class="container nav-inner">
       <a href="#hero" class="brand" aria-label="Airfall home">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <polygon points="28,8 36,8 28.5,20 16,40" fill="currentColor"/>
@@ -125,21 +125,22 @@
         <span>Airfall</span>
       </a>
 
-      <nav class="top-links" aria-label="Primary navigation">
+      <nav class="nav-links" aria-label="Primary navigation">
         <a href="#how-it-works">How it works</a>
+        <a href="#sandbox">Try modes</a>
         <a href="#models">Models</a>
         <a href="#free-key">Free Key</a>
         <a data-creator="repoUrl" href="https://github.com/VanshdeepSi/Airfall" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
 
-      <a class="pill-cta magnetic-btn" data-creator="latestReleaseUrl" href="https://github.com/VanshdeepSi/Airfall/releases/latest">
+      <a class="nav-cta magnetic-btn" data-creator="latestReleaseUrl" href="https://github.com/VanshdeepSi/Airfall/releases/latest">
         Download .exe
       </a>
     </div>
   </header>
 
-  <!-- Right-Edge Magnetic Waveform Crown Scroller (Desktop) -->
-  <aside class="crown-scroller" id="crown-scroller" aria-label="Section waveform navigator">
+  <!-- Frameless Right-Edge Magnetic Hairline Scroller (Desktop) -->
+  <aside class="crown-scroller" id="crown-scroller" aria-label="Section hairline navigator">
     <div class="crown-tooltip" id="crown-tooltip">Live Demo</div>
     <div class="crown-rail" id="crown-rail" role="slider" aria-label="Page scroll scrubber" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
       <div class="crown-ticks" id="crown-ticks"></div>
@@ -149,7 +150,7 @@
         <button type="button" data-jump="how-it-works" data-label="How It Sees"></button>
         <button type="button" data-jump="sandbox" data-label="Try Modes"></button>
         <button type="button" data-jump="voice-studio" data-label="Voices"></button>
-        <button type="button" data-jump="models" data-label="Any Model"></button>
+        <button type="button" data-jump="models" data-label="Models"></button>
         <button type="button" data-jump="free-key" data-label="Free Key"></button>
         <button type="button" data-jump="download" data-label="Download"></button>
       </div>
@@ -157,146 +158,159 @@
   </aside>
 
   <main>
-    <!-- HERO: ABOVE THE FOLD PLAYABLE MINI WINDOWS 11 DESKTOP -->
+    <!-- CINEMATIC PRODUCT HERO (ABOVE THE FOLD) -->
     <section class="hero-section" id="hero">
-      <div class="container">
+      <div class="hero-light-field" aria-hidden="true"></div>
+      <div class="refraction-mesh" aria-hidden="true"></div>
+
+      <div class="container hero-container">
         <div class="hero-head">
-          <div class="hero-tag">Free, open-source Skydive alternative for Windows 10 &amp; 11</div>
+          <div class="top-meta-strip">
+            <span>Open-source Skydive alternative for Windows 10 &amp; 11 &middot; MIT &middot;</span>
+            <a data-creator="portfolioUrl" href="https://portfolio.vanshdeepsb.workers.dev/" target="_blank" rel="noopener noreferrer">
+              Made by Vanshdeep Singh &nearr;
+            </a>
+          </div>
+
           <h1 class="hero-h1">Just say it.<br />Windows handles the rest.</h1>
+
           <p class="hero-lead">
-            Talk naturally in English, Hindi, or Hinglish and watch Airfall click, scroll, multi-select, and guide you right on your screen — using your own free API key.
+            Talk naturally in English, Hindi, or Hinglish and watch Airfall click, scroll, multi-select, and guide you on screen &mdash; with any free API key.
           </p>
+
           <div class="hero-ctas">
             <a class="btn-solid magnetic-btn" data-creator="latestReleaseUrl" href="https://github.com/VanshdeepSi/Airfall/releases/latest">
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 2.5V10.5M8 10.5L4.75 7.25M8 10.5L11.25 7.25M3 13.5H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              Download for Windows (.exe)
+              Download Airfall (.exe)
             </a>
             <a class="btn-outline magnetic-btn" data-creator="repoUrl" href="https://github.com/VanshdeepSi/Airfall" target="_blank" rel="noopener noreferrer">
-              View on GitHub
+              Star on GitHub
             </a>
-            <span class="hero-note">Free &middot; MIT &middot; No waitlist</span>
+            <a class="hero-link-quiet" href="#free-key">Get a Free Key in 60s &darr;</a>
           </div>
         </div>
 
-        <!-- Playable Windows 11 Desktop Monitor Frame -->
-        <div class="hero-monitor-wrap" id="hero-monitor-wrap">
-          <div class="demo-chips" role="tablist" aria-label="Playable desktop scenarios">
-            <button class="demo-chip active" type="button" role="tab" aria-selected="true" data-scenario="weather">
-              <strong>&ldquo;Check weather &amp; open notes&rdquo;</strong>
-              <span>Opens apps &amp; fills notes step by step</span>
-              <span class="chip-bar"></span>
+        <!-- Centerpiece: Floating Windows 11 Desktop Stage -->
+        <div class="win-monitor" id="win-monitor">
+          <div class="monitor-wallpaper" data-depth="wallpaper"></div>
+
+          <!-- Airfall Floating Capsule (Interactive Typable Prompt + Modes + Equalizer) -->
+          <form class="airfall-capsule" id="hero-command-form" data-depth="capsule">
+            <div class="cap-left">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <polygon points="28,8 36,8 28.5,20 16,40" fill="currentColor"/>
+                <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
+                <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
+                <polygon points="16,40 19.2,56 10,56" fill="currentColor"/>
+                <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
+                <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="currentColor"/>
+                <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="currentColor"/>
+              </svg>
+              <div class="cap-eq live" id="hero-eq" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              class="cap-input"
+              id="hero-prompt-input"
+              aria-label="Try typing an Airfall command"
+              value="Check weather &amp; take notes"
+              placeholder="Type a command and press Enter..."
+            />
+
+            <button class="cap-run-btn" type="submit">Run</button>
+
+            <div class="cap-mode-group" id="hero-modes" aria-hidden="true">
+              <span data-m="drive" class="active">Drive</span>
+              <span data-m="guide">Guide</span>
+              <span data-m="watch">Watch</span>
+              <span data-m="dry">Dry</span>
+            </div>
+
+            <div class="cap-mic-pill on" id="hero-mic"><span class="led"></span>Mic</div>
+          </form>
+
+          <!-- Translucent Frosted Windows 11 App Layer -->
+          <div class="win-workspace" data-depth="windows">
+            <div class="mica-app app-main" id="app-main">
+              <div class="app-titlebar">
+                <div class="app-url" id="app-main-title">Edge &mdash; Regional Weather Forecast</div>
+                <div class="app-sysbtns"><span>&minus;</span><span>&#9633;</span><span>&times;</span></div>
+              </div>
+              <div class="app-address-row">
+                <div class="address-pill" id="hero-address">forecast.weather / regional-trends</div>
+                <button class="app-btn" id="hero-export-btn" type="button">Export PDF</button>
+              </div>
+              <div class="app-scroll-area" id="hero-list-area">
+                <div class="app-list-item" data-item="0"><span>Morning Outlook &mdash; 24&deg;C Clear</span><span class="badge-muted">Synced</span></div>
+                <div class="app-list-item" data-item="1"><span>Weekly Wind Pattern Sheet.csv</span><span class="badge-muted">Ready</span></div>
+                <div class="app-list-item" data-item="2"><span>Q4_Summary_Highlights.pdf</span><span class="badge-muted">PDF</span></div>
+                <div class="app-list-item" data-item="3"><span>Regional_Rainfall_Totals.xlsx</span><span class="badge-muted">Sheet</span></div>
+              </div>
+            </div>
+
+            <div class="mica-app app-notes" id="app-notes">
+              <div class="app-titlebar">
+                <div class="app-url" id="app-notes-title">Windows Notes</div>
+                <div class="app-sysbtns"><span>&minus;</span><span>&times;</span></div>
+              </div>
+              <div class="notes-body" id="hero-notes-body">
+                <div class="note-line done">Weekend weather: Clear skies, 24&deg;C</div>
+                <div class="note-line">Carry umbrella if humidity rises</div>
+              </div>
+            </div>
+
+            <!-- Click-Through Overlay Annotations -->
+            <svg class="guide-overlay-svg" id="hero-guide-svg" viewBox="0 0 860 280" fill="none" aria-hidden="true">
+              <ellipse id="guide-circle" cx="0" cy="0" rx="52" ry="20" stroke="#F59E0B" stroke-width="2" stroke-dasharray="6 4"/>
+              <path id="guide-arrow" d="M0 0 L-32 -28" stroke="#F59E0B" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <div class="guide-pill" id="hero-guide-pill">Export PDF</div>
+
+            <div class="hero-status-chip" id="hero-status-chip">Weather checked &amp; Notes updated</div>
+            <div class="hero-ripple" id="hero-ripple"></div>
+
+            <svg class="hero-cursor-trail" id="hero-trail-svg" viewBox="0 0 860 280" fill="none" aria-hidden="true">
+              <path id="hero-trail-path" d="" stroke="rgba(247,246,242,0.42)" stroke-width="1.5" stroke-dasharray="4 4"/>
+            </svg>
+            <svg class="hero-cursor" id="hero-cursor" viewBox="0 0 18 22" fill="none" aria-hidden="true">
+              <path d="M2 2L16 10.5L9.5 12L6.5 19.5L2 2Z" fill="#F7F6F2" stroke="#0B0C0F" stroke-width="1.3" stroke-linejoin="round"/>
+            </svg>
+          </div>
+
+          <!-- Compact Dark-Glass Scenario Chips Integrated Inside Stage Bottom Dock -->
+          <div class="dock-scenarios" role="tablist" aria-label="Preset commands">
+            <button class="dock-chip active" type="button" role="tab" aria-selected="true" data-scenario="weather">
+              <span>Check weather &amp; take notes</span>
+              <span class="dock-bar"></span>
             </button>
-            <button class="demo-chip" type="button" role="tab" aria-selected="false" data-scenario="guide">
-              <strong>&ldquo;Highlight Export without clicking&rdquo;</strong>
-              <span>Switches to Guide overlay cleanly</span>
-              <span class="chip-bar"></span>
+            <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="guide">
+              <span>Highlight Export (Guide)</span>
+              <span class="dock-bar"></span>
             </button>
-            <button class="demo-chip" type="button" role="tab" aria-selected="false" data-scenario="select">
-              <strong>&ldquo;Jump to Q4 Summary &amp; select 3 files&rdquo;</strong>
-              <span>Fast scroll + Ctrl+Click selection</span>
-              <span class="chip-bar"></span>
+            <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="select">
+              <span>Jump to Q4 &amp; select 3 files</span>
+              <span class="dock-bar"></span>
             </button>
-            <button class="demo-chip" type="button" role="tab" aria-selected="false" data-scenario="hinglish">
-              <strong>&ldquo;Naya note banao aur tasks likho&rdquo;</strong>
-              <span>Natural Hinglish voice typing</span>
-              <span class="chip-bar"></span>
+            <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="hinglish">
+              <span>Hinglish: Naya note banao</span>
+              <span class="dock-bar"></span>
             </button>
           </div>
 
-          <div class="win-monitor" id="win-monitor">
-            <div class="monitor-wallpaper" data-depth="wallpaper"></div>
-
-            <!-- Layer 3: Airfall 46px Floating Command Bar -->
-            <div class="airfall-capsule" data-depth="capsule">
-              <div class="cap-left">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                  <polygon points="28,8 36,8 28.5,20 16,40" fill="currentColor"/>
-                  <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
-                  <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
-                  <polygon points="16,40 19.2,56 10,56" fill="currentColor"/>
-                  <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
-                  <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="currentColor"/>
-                  <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="currentColor"/>
-                </svg>
-                <div class="cap-eq live" id="hero-eq" aria-hidden="true">
-                  <span></span><span></span><span></span><span></span><span></span>
-                </div>
-              </div>
-              <div class="cap-prompt" id="hero-cmd">&ldquo;Check weather &amp; open notes&rdquo;</div>
-              <div class="cap-mode-group" id="hero-modes" aria-hidden="true">
-                <span data-m="drive" class="active">Drive</span>
-                <span data-m="guide">Guide</span>
-                <span data-m="watch">Watch</span>
-                <span data-m="dry">Dry</span>
-              </div>
-              <div class="cap-mic-pill on" id="hero-mic"><span class="led"></span>Mic</div>
-              <div class="cap-try-hint">Click desktop to test</div>
+          <!-- Windows 11 Taskbar -->
+          <div class="win-taskbar" aria-hidden="true">
+            <div class="tb-icons">
+              <span class="tb-win"></span>
+              <span class="tb-app active">Browser</span>
+              <span class="tb-app">Files</span>
+              <span class="tb-app">Notes</span>
             </div>
-
-            <!-- Layer 2: Frosted Dark Windows 11 App Windows -->
-            <div class="win-workspace" data-depth="windows">
-              <!-- App Window A: Browser / Files -->
-              <div class="mica-app app-main" id="app-main">
-                <div class="app-titlebar">
-                  <div class="app-url" id="app-main-title">Edge &mdash; Regional Weather Forecast</div>
-                  <div class="app-sysbtns"><span>&minus;</span><span>&#9633;</span><span>&times;</span></div>
-                </div>
-                <div class="app-address-row">
-                  <div class="address-pill" id="hero-address">forecast.weather / regional-trends</div>
-                  <button class="app-btn" id="hero-export-btn" type="button">Export PDF</button>
-                </div>
-                <div class="app-scroll-area" id="hero-list-area">
-                  <div class="app-list-item" data-item="0"><span>Morning Outlook &mdash; 24&deg;C Clear</span><span class="badge-muted">Synced</span></div>
-                  <div class="app-list-item" data-item="1"><span>Weekly Wind Pattern Sheet.csv</span><span class="badge-muted">Ready</span></div>
-                  <div class="app-list-item" data-item="2"><span>Q4_Summary_Highlights.pdf</span><span class="badge-muted">PDF</span></div>
-                  <div class="app-list-item" data-item="3"><span>Regional_Rainfall_Totals.xlsx</span><span class="badge-muted">Sheet</span></div>
-                  <div class="app-list-item" data-item="4"><span>Coastal_Temperature_Index.csv</span><span class="badge-muted">CSV</span></div>
-                </div>
-              </div>
-
-              <!-- App Window B: Windows Notes Side App -->
-              <div class="mica-app app-notes" id="app-notes">
-                <div class="app-titlebar">
-                  <div class="app-url" id="app-notes-title">Windows Notes</div>
-                  <div class="app-sysbtns"><span>&minus;</span><span>&times;</span></div>
-                </div>
-                <div class="notes-body" id="hero-notes-body">
-                  <div class="note-line done">Weekend weather: Clear skies, 24&deg;C</div>
-                  <div class="note-line">Carry umbrella if humidity rises</div>
-                </div>
-              </div>
-
-              <!-- Click-Through Guide Annotation Layer -->
-              <svg class="guide-overlay-svg" id="hero-guide-svg" viewBox="0 0 820 330" fill="none" aria-hidden="true">
-                <ellipse id="guide-circle" cx="0" cy="0" rx="52" ry="20" stroke="#F59E0B" stroke-width="2" stroke-dasharray="6 4"/>
-                <path id="guide-arrow" d="M0 0 L-32 -28" stroke="#F59E0B" stroke-width="2" stroke-linecap="round"/>
-              </svg>
-              <div class="guide-pill" id="hero-guide-pill">Export PDF</div>
-
-              <div class="hero-status-chip" id="hero-status-chip">Ctrl+Click: 3 selected</div>
-              <div class="hero-ripple" id="hero-ripple"></div>
-
-              <!-- Animated Origami Cursor + Trail -->
-              <svg class="hero-cursor-trail" id="hero-trail-svg" viewBox="0 0 820 330" fill="none" aria-hidden="true">
-                <path id="hero-trail-path" d="" stroke="rgba(247,246,242,0.38)" stroke-width="1.5" stroke-dasharray="4 4"/>
-              </svg>
-              <svg class="hero-cursor" id="hero-cursor" viewBox="0 0 18 22" fill="none" aria-hidden="true">
-                <path d="M2 2L16 10.5L9.5 12L6.5 19.5L2 2Z" fill="#F7F6F2" stroke="#0B0C0F" stroke-width="1.3" stroke-linejoin="round"/>
-              </svg>
-            </div>
-
-            <!-- Windows 11 Taskbar -->
-            <div class="win-taskbar" aria-hidden="true">
-              <div class="tb-icons">
-                <span class="tb-win"></span>
-                <span class="tb-app active">Browser</span>
-                <span class="tb-app">Files</span>
-                <span class="tb-app">Notes</span>
-              </div>
-              <div class="tb-tray">ENG &middot; 12:15 PM</div>
-            </div>
+            <div class="tb-tray">ENG &middot; 12:15 PM</div>
           </div>
         </div>
       </div>
@@ -313,18 +327,16 @@
         <div class="exploded-grid">
           <div class="exploded-stage" id="exploded-stage">
             <div class="iso-stack" id="iso-stack">
-              <!-- Layer 1: Bottom App Glass -->
               <div class="iso-layer layer-bottom" id="iso-layer-1">
-                <span class="layer-chip">Layer 1 &middot; Your Apps</span>
-                <div class="iso-app-bar"><span>Browser</span><span>Explorer</span><span>Editor</span></div>
+                <span class="layer-chip">Layer 1 &middot; Everyday Windows Apps</span>
+                <div class="iso-app-bar"><span>Browser</span><span>Explorer</span><span>Notes</span></div>
                 <div class="iso-app-rows">
                   <div></div><div></div><div></div>
                 </div>
               </div>
 
-              <!-- Layer 2: Middle Native Element Map -->
               <div class="iso-layer layer-middle" id="iso-layer-2">
-                <span class="layer-chip">Layer 2 &middot; Element Map (<span id="iso-dpi-tag">125% DPI</span>)</span>
+                <span class="layer-chip">Layer 2 &middot; Native Element Map (<span id="iso-dpi-tag">125% DPI</span>)</span>
                 <div class="iso-wireframes">
                   <span class="wf-box">[1] Search</span>
                   <span class="wf-box active">[2] Export PDF</span>
@@ -333,7 +345,6 @@
                 </div>
               </div>
 
-              <!-- Layer 3: Top Click-Through Overlay Glass -->
               <div class="iso-layer layer-top" id="iso-layer-3">
                 <span class="layer-chip">Layer 3 &middot; Click-Through Overlay</span>
                 <div class="iso-overlay-demo">
@@ -346,12 +357,12 @@
 
           <div class="exploded-notes">
             <div class="layer-note active" data-layer-note="1">
-              <strong>Reads the real Windows buttons — doesn't blindly guess pixels</strong>
+              <strong>Reads the real Windows buttons &mdash; doesn't blindly guess pixels</strong>
               <p>Airfall inspects Windows UI trees directly so tiny neighboring buttons like Export, Filter, and Save are targeted at exact physical pixels.</p>
             </div>
             <div class="layer-note" data-layer-note="2">
               <strong>Works at any laptop display scaling</strong>
-              <p>Whether your screen runs 100%, 125%, 150%, or 200% scaling, coordinates line up 1:1 without top-left drift.</p>
+              <p>Whether your display runs 100%, 125%, 150%, or 200% scaling, targets line up 1:1 without top-left offset.</p>
               <div class="dpi-mini-row">
                 <button type="button" data-iso-dpi="100%">100%</button>
                 <button type="button" class="active" data-iso-dpi="125%">125%</button>
@@ -361,7 +372,7 @@
             </div>
             <div class="layer-note" data-layer-note="3">
               <strong>Draws right over your screen without blocking a single click</strong>
-              <p>Brackets, circles, and labels float click-through on top and stay invisible inside screen recordings and screenshots.</p>
+              <p>Brackets, circles, and minimal badges float click-through on top and stay hidden from screen recordings and screenshots.</p>
             </div>
           </div>
         </div>
@@ -374,7 +385,7 @@
         <div class="sec-head">
           <span class="sec-kicker">TRY AIRFALL IN YOUR BROWSER</span>
           <h2>Four distinct ways to work with your PC.</h2>
-          <p class="sec-sub">Pick a mode below and interact directly inside the live Windows workspace.</p>
+          <p class="sec-sub">Switch modes below and interact right inside the live workspace.</p>
         </div>
 
         <div class="sandbox-shell">
@@ -391,27 +402,23 @@
           </div>
 
           <div class="sandbox-stage" id="sandbox-stage">
-            <!-- Drive Tasks Row -->
             <div class="sb-controls" id="sb-drive-controls">
               <button class="sb-action" type="button" data-sb-task="rightclick">Right-click &amp; rename</button>
               <button class="sb-action" type="button" data-sb-task="multiselect">Ctrl+Click 3 items</button>
               <button class="sb-action" type="button" data-sb-task="switch">Switch windows</button>
             </div>
 
-            <!-- Watch Overlay Style Pills -->
             <div class="sb-controls hidden" id="sb-watch-controls">
               <button class="sb-action active" type="button" data-sb-watch="bracket">Corner Bracket</button>
               <button class="sb-action" type="button" data-sb-watch="crosshair">Crosshair</button>
               <button class="sb-action" type="button" data-sb-watch="pill">Minimal Pill</button>
             </div>
 
-            <!-- Dry Queue Controls -->
             <div class="sb-controls hidden" id="sb-dry-controls">
-              <span class="sb-queue-label" id="sb-dry-label">Click buttons below to drop step markers (0/3)</span>
-              <button class="sb-action primary" type="button" id="sb-run-dry">Run Planned Steps</button>
+              <span class="sb-queue-label" id="sb-dry-label">Click items below to drop markers (0/3)</span>
+              <button class="sb-action primary" type="button" id="sb-run-dry">Run 3 Steps</button>
             </div>
 
-            <!-- Interactive Mini Windows Canvas -->
             <div class="sb-window" id="sb-window">
               <div class="sb-win-bar">
                 <span id="sb-win-title">Files &mdash; Project Deliverables</span>
@@ -426,9 +433,9 @@
                 </div>
 
                 <div class="sb-files" id="sb-files">
-                  <div class="sb-file" data-file-idx="0"><span>Budget_2026_Final.xlsx</span><span class="f-meta">Spreadsheet</span></div>
-                  <div class="sb-file" data-file-idx="1"><span>Launch_Deck_Slides.pptx</span><span class="f-meta">Presentation</span></div>
-                  <div class="sb-file" data-file-idx="2"><span>Design_Tokens_Spec.pdf</span><span class="f-meta">PDF</span></div>
+                  <div class="sb-file" data-ui-name="Budget_2026_Final.xlsx" data-file-idx="0"><span>Budget_2026_Final.xlsx</span><span class="f-meta">Spreadsheet</span></div>
+                  <div class="sb-file" data-ui-name="Launch_Deck_Slides.pptx" data-file-idx="1"><span>Launch_Deck_Slides.pptx</span><span class="f-meta">Presentation</span></div>
+                  <div class="sb-file" data-ui-name="Design_Tokens_Spec.pdf" data-file-idx="2"><span>Design_Tokens_Spec.pdf</span><span class="f-meta">PDF</span></div>
                 </div>
 
                 <div class="sb-context hidden" id="sb-context">
@@ -458,7 +465,7 @@
       </div>
     </section>
 
-    <!-- SECTION 4: OBSIDIAN CONTRAST BAND — VOICE, HINGLISH & SELF-LEARNING -->
+    <!-- SECTION 4: OBSIDIAN CONTRAST BAND — VOICE RIBBONS & SELF-LEARNING -->
     <section class="voice-band" id="voice-studio">
       <div class="container">
         <div class="sec-head dark">
@@ -477,7 +484,7 @@
               </div>
             </div>
 
-            <canvas class="ribbon-canvas" id="ribbon-canvas" aria-label="Reactive voice waveform"></canvas>
+            <canvas class="ribbon-canvas" id="ribbon-canvas" aria-label="3-ribbon acoustic wave"></canvas>
 
             <div class="vc-voices" role="group" aria-label="Voice timbre chips">
               <button type="button" data-vname="puck">Puck &middot; Crisp</button>
@@ -498,6 +505,24 @@
               <button type="button" class="sim-fix-btn" id="sim-fix-btn">Simulate Correction</button>
             </div>
 
+            <!-- Interactive Mini-Toolbar Visualizer -->
+            <div class="learn-toolbar-demo" id="learn-toolbar-demo">
+              <div class="lt-row">
+                <div class="lt-item">
+                  <button type="button" class="lt-btn" id="ld-wrong">Video</button>
+                  <span class="lt-badge bad" id="ld-badge-bad">Blocked in local memory</span>
+                </div>
+                <svg class="lt-reroute-svg" viewBox="0 0 96 32" fill="none" aria-hidden="true">
+                  <path id="lt-path" d="M4 16 C32 2, 64 2, 92 16" stroke="#22C55E" stroke-width="2" stroke-dasharray="140" stroke-dashoffset="140" stroke-linecap="round"/>
+                </svg>
+                <div class="lt-item">
+                  <button type="button" class="lt-btn" id="ld-right">Export</button>
+                  <span class="lt-badge good" id="ld-badge-good">Saved &middot; 1st-try lock</span>
+                </div>
+              </div>
+              <div class="lt-caption" id="ld-status">Click Simulate Correction to watch Airfall block a missed icon and lock the fix locally.</div>
+            </div>
+
             <div class="learn-steps">
               <div class="learn-step" id="lstep-1">
                 <span class="step-num">1</span>
@@ -510,35 +535,28 @@
                 <span class="step-num">2</span>
                 <div>
                   <strong>Airfall saves the fix locally on your PC.</strong>
-                  <span>The working button label and rule are remembered per app on your drive.</span>
+                  <span>The verified button label and rule stay on your Windows drive.</span>
                 </div>
               </div>
               <div class="learn-step" id="lstep-3">
                 <span class="step-num">3</span>
                 <div>
                   <strong>Next time, it nails the exact button on try one.</strong>
-                  <span>Zero repeated mistakes across future sessions.</span>
+                  <span>Saved locally &mdash; 1st-try accuracy next time.</span>
                 </div>
               </div>
-            </div>
-
-            <div class="learn-demo-strip">
-              <div class="ld-btn missed" id="ld-wrong">Video</div>
-              <span class="ld-arrow" id="ld-arrow">&rarr;</span>
-              <div class="ld-btn target" id="ld-right">Export</div>
-              <span class="ld-status" id="ld-status">Ready to test</span>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- SECTION 5: ANY AI MODEL (BACK TO CRISP STUDIO PAPER) -->
+    <!-- SECTION 5: ANY AI KEY -->
     <section class="studio-section" id="models">
       <div class="container">
         <div class="sec-head">
           <span class="sec-kicker">USE ANY AI KEY</span>
-          <h2>Use any AI key — or start 100% free.</h2>
+          <h2>Use any AI key &mdash; or start 100% free.</h2>
           <p class="sec-sub">
             Paste any key once. Airfall detects the provider automatically, encrypts your key on your Windows machine, and never sends it through our servers.
           </p>
@@ -602,7 +620,7 @@
             <ol class="guide-steps">
               <li>Create a free account on <strong>OpenRouter</strong> and open API Keys.</li>
               <li>Generate a key (<code>sk-or-...</code>) with zero credit card needed.</li>
-              <li>Paste it into Airfall—Airfall selects <strong>openrouter/free</strong> automatically.</li>
+              <li>Paste it into Airfall &mdash; Airfall selects <strong>openrouter/free</strong> automatically.</li>
             </ol>
             <a class="btn-solid" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">Open OpenRouter &nearr;</a>
           </div>
@@ -619,7 +637,7 @@
       </div>
     </section>
 
-    <!-- SECTION 7: HONEST COMPARISON + TACTILE KILL SWITCH + FAQ -->
+    <!-- SECTION 7: COMPARISON & HARDWARE KILL SWITCH -->
     <section class="studio-section compact-top" id="comparison">
       <div class="container">
         <div class="sec-head">
@@ -655,7 +673,6 @@
           </div>
         </div>
 
-        <!-- Tactile Keycaps -->
         <div class="shortcuts-strip">
           <div class="sc-intro">
             <span class="sec-kicker">INSTANT HARDWARE CONTROL</span>
@@ -717,7 +734,7 @@
               <span>Does Airfall upload my screen or API keys to third-party servers?</span>
               <span class="faq-plus">+</span>
             </button>
-            <div class="faq-a"><p>Never. API keys stay encrypted per Windows user on your machine, corrections stay local on your PC, and traffic goes straight to the AI provider you choose—or stays offline with Ollama.</p></div>
+            <div class="faq-a"><p>Never. API keys stay encrypted per Windows user on your machine, corrections stay local on your PC, and traffic goes straight to the AI provider you choose &mdash; or stays offline with Ollama.</p></div>
           </div>
           <div class="faq-item">
             <button class="faq-q" type="button">
@@ -730,9 +747,19 @@
       </div>
     </section>
 
-    <!-- DOWNLOAD -->
+    <!-- MAKER NOTE + DOWNLOAD -->
     <section class="studio-section compact-top" id="download">
       <div class="container">
+        <div class="maker-note" id="maker-note">
+          <p>
+            Built by <strong data-creator-text="name">Vanshdeep Singh</strong> because Windows deserves a fast, open-source voice &amp; vision desktop agent without subscriptions or waitlists.
+          </p>
+          <div class="maker-pills">
+            <a class="maker-pill" data-creator="portfolioUrl" href="https://portfolio.vanshdeepsb.workers.dev/" target="_blank" rel="noopener noreferrer">Portfolio &nearr;</a>
+            <a class="maker-pill" data-creator="githubUrl" href="https://github.com/VanshdeepSi" target="_blank" rel="noopener noreferrer">GitHub <span data-creator-text="handle">@VanshdeepSi</span> &nearr;</a>
+          </div>
+        </div>
+
         <div class="sec-head">
           <span class="sec-kicker">DOWNLOAD AIRFALL</span>
           <h2>Ready in under a minute.</h2>
@@ -774,7 +801,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\deploy-airfall.ps1 -Launch</p
     </section>
   </main>
 
-  <!-- STRUCTURED 4-COLUMN SOFTWARE PRODUCT FOOTER (NO CROPPED WATERMARK) -->
+  <!-- STRUCTURED 4-COLUMN SOFTWARE FOOTER -->
   <footer class="software-footer" id="site-footer">
     <div class="container">
       <div class="footer-cols">

@@ -18,6 +18,7 @@ export function initWaveformCrown(): CrownScrollHandle {
         touchMultiplier: 1.2,
       });
 
+  const stickyNav = document.getElementById('sticky-nav');
   const scroller = document.getElementById('crown-scroller');
   const rail = document.getElementById('crown-rail');
   const ticksWrap = document.getElementById('crown-ticks');
@@ -25,7 +26,7 @@ export function initWaveformCrown(): CrownScrollHandle {
   const tooltip = document.getElementById('crown-tooltip');
   const hotspots = [...document.querySelectorAll<HTMLButtonElement>('.crown-hotspots button')];
 
-  const tickCount = 25;
+  const tickCount = 20;
   const ticks: HTMLSpanElement[] = [];
   if (ticksWrap) {
     for (let i = 0; i < tickCount; i++) {
@@ -39,21 +40,37 @@ export function initWaveformCrown(): CrownScrollHandle {
   let hoverRatio: number | null = null;
   let dragging = false;
 
-  function checkContrastBehindCrown(): void {
-    if (!scroller) return;
+  function checkContrastState(): void {
     const midY = window.innerHeight * 0.5;
     const darkBands = ['#voice-studio', '#site-footer'];
-    let overDark = false;
-    for (const sel of darkBands) {
-      const el = document.querySelector<HTMLElement>(sel);
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
-      if (r.top <= midY && r.bottom >= midY) {
-        overDark = true;
-        break;
+
+    if (scroller) {
+      let overDark = false;
+      for (const sel of darkBands) {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.top <= midY && r.bottom >= midY) {
+          overDark = true;
+          break;
+        }
       }
+      scroller.classList.toggle('over-dark', overDark);
     }
-    scroller.classList.toggle('over-dark', overDark);
+
+    if (stickyNav) {
+      let navOverDark = false;
+      for (const sel of ['#voice-studio', '#site-footer']) {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.top <= 28 && r.bottom >= 28) {
+          navOverDark = true;
+          break;
+        }
+      }
+      stickyNav.classList.toggle('over-dark', navOverDark);
+    }
   }
 
   function renderCrown(): void {
@@ -61,9 +78,7 @@ export function initWaveformCrown(): CrownScrollHandle {
     const scrollRatio = Math.max(0, Math.min(1, window.scrollY / maxY));
 
     if (activeDot && rail) {
-      const pad = 12;
-      const usable = rail.clientHeight - pad * 2;
-      activeDot.style.top = `${(pad + scrollRatio * usable).toFixed(1)}px`;
+      activeDot.style.top = `${(scrollRatio * rail.clientHeight).toFixed(1)}px`;
     }
 
     if (rail) {
@@ -71,18 +86,18 @@ export function initWaveformCrown(): CrownScrollHandle {
     }
 
     const focusRatio = hoverRatio !== null ? hoverRatio : scrollRatio;
-    const velBoost = Math.min(6, Math.abs(velocity) * 0.16);
+    const velBoost = Math.min(7, Math.abs(velocity) * 0.18);
 
     for (let i = 0; i < ticks.length; i++) {
       const tr = i / (tickCount - 1);
       const distFocus = tr - focusRatio;
       const distScroll = tr - scrollRatio;
-      const gHover = hoverRatio !== null ? Math.exp(-(distFocus * distFocus) / 0.014) : 0;
-      const gScroll = Math.exp(-(distScroll * distScroll) / 0.018);
-      const ripple = Math.sin(tr * 16 + scrollRatio * 20) * velBoost * 0.35;
-      const w = 9 + Math.max(gHover * 18, gScroll * 13) + Math.max(0, ripple);
+      const gHover = hoverRatio !== null ? Math.exp(-(distFocus * distFocus) / 0.016) : 0;
+      const gScroll = Math.exp(-(distScroll * distScroll) / 0.02);
+      const ripple = Math.sin(tr * 14 + scrollRatio * 18) * velBoost * 0.4;
+      const w = 10 + Math.max(gHover * 24, gScroll * 16) + Math.max(0, ripple);
       ticks[i].style.width = `${w.toFixed(1)}px`;
-      ticks[i].classList.toggle('near', Math.abs(distScroll) < 0.07 || (hoverRatio !== null && Math.abs(distFocus) < 0.08));
+      ticks[i].classList.toggle('near', Math.abs(distScroll) < 0.075 || (hoverRatio !== null && Math.abs(distFocus) < 0.09));
     }
 
     if (tooltip) {
@@ -94,7 +109,7 @@ export function initWaveformCrown(): CrownScrollHandle {
       if (lbl) tooltip.textContent = lbl;
     }
 
-    checkContrastBehindCrown();
+    checkContrastState();
   }
 
   if (lenis) {
@@ -111,7 +126,6 @@ export function initWaveformCrown(): CrownScrollHandle {
     window.addEventListener('scroll', renderCrown, { passive: true });
   }
 
-  // Click section anchors / hotspots cleanly
   document.querySelectorAll<HTMLElement>('a[href^="#"], .crown-hotspots button').forEach((el) => {
     el.addEventListener('click', (ev) => {
       const sel = el.getAttribute('href') || (el.dataset.jump ? `#${el.dataset.jump}` : '');
@@ -120,18 +134,17 @@ export function initWaveformCrown(): CrownScrollHandle {
       if (!target) return;
       ev.preventDefault();
       if (lenis) {
-        lenis.scrollTo(target, { offset: -72, duration: 0.95 });
+        lenis.scrollTo(target, { offset: -64, duration: 0.95 });
       } else {
         target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
       }
     });
   });
 
-  // Hover magnification + drag-to-scrub
   if (rail && scroller) {
     const ratioFromY = (clientY: number) => {
       const r = rail.getBoundingClientRect();
-      return Math.max(0, Math.min(1, (clientY - r.top - 10) / Math.max(1, r.height - 20)));
+      return Math.max(0, Math.min(1, (clientY - r.top) / Math.max(1, r.height)));
     };
 
     const scrubTo = (clientY: number) => {
@@ -159,9 +172,8 @@ export function initWaveformCrown(): CrownScrollHandle {
       scrubTo(ev.clientY);
     });
     rail.addEventListener('pointermove', (ev) => {
-      if (dragging) {
-        scrubTo(ev.clientY);
-      } else {
+      if (dragging) scrubTo(ev.clientY);
+      else {
         hoverRatio = ratioFromY(ev.clientY);
         renderCrown();
       }

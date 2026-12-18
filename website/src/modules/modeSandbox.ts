@@ -24,15 +24,15 @@ export function initModeSandbox(): void {
 
   const HINTS: Record<SbMode, string> = {
     drive: 'Drive: Click any preset task to watch real multi-select, menus, and window switches.',
-    guide: 'Guide: Hover over any button below — brackets snap cleanly without clicking.',
+    guide: 'Guide: Hover over any control below — callout brackets snap cleanly around it without clicking.',
     watch: 'Watch: Move across the window to feel 60fps spring cursor tracking.',
-    dry: 'Dry: Click controls below to mark steps 1 → 2 → 3, then hit Run Planned Steps.',
+    dry: 'Dry: Click controls below to mark steps 1 → 2 → 3, then click Run 3 Steps.',
   };
 
   function sizeCanvas(): void {
     if (!trailCanvas || !win) return;
     trailCanvas.width = win.clientWidth || 640;
-    trailCanvas.height = win.clientHeight || 248;
+    trailCanvas.height = win.clientHeight || 274;
   }
   sizeCanvas();
   window.addEventListener('resize', sizeCanvas, { passive: true });
@@ -45,7 +45,7 @@ export function initModeSandbox(): void {
     if (cursor) cursor.style.opacity = '0';
   }
 
-  function setMode(next: typeof mode): void {
+  function setMode(next: SbMode): void {
     mode = next;
     document.querySelectorAll<HTMLButtonElement>('[data-sb-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.sbMode === next);
@@ -64,19 +64,18 @@ export function initModeSandbox(): void {
       dryPoints = [];
       if (dryMarkersWrap) dryMarkersWrap.innerHTML = '';
     } else if (dryLabel) {
-      dryLabel.textContent = `Click buttons below to drop step markers (${dryPoints.length}/3)`;
+      dryLabel.textContent = `Click items below to drop markers (${dryPoints.length}/3)`;
     }
     if (coords) coords.textContent = next.toUpperCase();
   }
 
   document.querySelectorAll<HTMLButtonElement>('[data-sb-mode]').forEach((b) => {
     b.addEventListener('click', () => {
-      const m = b.dataset.sbMode as typeof mode | undefined;
+      const m = b.dataset.sbMode as SbMode | undefined;
       if (m) setMode(m);
     });
   });
 
-  // Drive preset tasks
   document.querySelectorAll<HTMLButtonElement>('[data-sb-task]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (mode !== 'drive') setMode('drive');
@@ -115,7 +114,6 @@ export function initModeSandbox(): void {
     });
   });
 
-  // Watch style selector
   document.querySelectorAll<HTMLButtonElement>('[data-sb-watch]').forEach((b) => {
     b.addEventListener('click', () => {
       document.querySelectorAll('[data-sb-watch]').forEach((x) => x.classList.toggle('active', x === b));
@@ -125,11 +123,10 @@ export function initModeSandbox(): void {
     });
   });
 
-  // Spring physics for Watch & Guide inside sandbox window
   let tx = 200;
-  let ty = 120;
+  let ty = 130;
   let sx = 200;
-  let sy = 120;
+  let sy = 130;
   let vx = 0;
   let vy = 0;
   const trail: { x: number; y: number }[] = [];
@@ -144,18 +141,21 @@ export function initModeSandbox(): void {
         ty = br.top - r.top + br.height / 2;
         tracker.style.width = `${Math.round(br.width + 10)}px`;
         tracker.style.height = `${Math.round(br.height + 8)}px`;
+        // Ensure Guide callout badge never overlaps titlebar or button text
+        tracker.classList.toggle('flip-below', ty - br.height / 2 < 68);
         tracker.classList.add('visible');
         trackerTag.textContent = uiTarget.dataset.uiName || 'Target';
         if (coords) coords.textContent = `Guide Lock: ${trackerTag.textContent}`;
       }
     } else if (mode === 'watch') {
-      tx = Math.max(40, Math.min(r.width - 40, ev.clientX - r.left));
-      ty = Math.max(24, Math.min(r.height - 24, ev.clientY - r.top));
+      tx = Math.max(46, Math.min(r.width - 46, ev.clientX - r.left));
+      ty = Math.max(48, Math.min(r.height - 28, ev.clientY - r.top));
       if (tracker) {
         tracker.style.width = '112px';
         tracker.style.height = '40px';
+        tracker.classList.toggle('flip-below', ty < 72);
       }
-      if (trackerTag) trackerTag.textContent = `X ${Math.round(tx)} · Y ${Math.round(ty)}`;
+      if (trackerTag) trackerTag.textContent = `X ${Math.round(tx)}, Y ${Math.round(ty)}`;
       if (coords) coords.textContent = `Tracking ${Math.round(tx)}, ${Math.round(ty)}`;
     }
   });
@@ -177,7 +177,7 @@ export function initModeSandbox(): void {
           if (trail.length > 16) trail.shift();
           for (let i = 1; i < trail.length; i++) {
             const a = i / trail.length;
-            trailCtx.strokeStyle = `rgba(247, 246, 242, ${(a * 0.35).toFixed(3)})`;
+            trailCtx.strokeStyle = `rgba(247, 246, 242, ${(a * 0.38).toFixed(3)})`;
             trailCtx.lineWidth = a * 1.6;
             trailCtx.beginPath();
             trailCtx.moveTo(trail[i - 1].x, trail[i - 1].y);
@@ -191,7 +191,6 @@ export function initModeSandbox(): void {
   }
   if (!reduced) requestAnimationFrame(stepSpring);
 
-  // Dry mode: click inside window to drop 1 -> 2 -> 3 preview markers + Run Planned Steps
   win?.addEventListener('click', (ev) => {
     if (mode !== 'dry' || dryPoints.length >= 3 || !dryMarkersWrap) return;
     const r = win.getBoundingClientRect();
@@ -204,7 +203,7 @@ export function initModeSandbox(): void {
     pin.style.top = `${y.toFixed(1)}px`;
     pin.textContent = String(dryPoints.length);
     dryMarkersWrap.appendChild(pin);
-    if (dryLabel) dryLabel.textContent = `Click buttons below to drop step markers (${dryPoints.length}/3)`;
+    if (dryLabel) dryLabel.textContent = `Click items below to drop markers (${dryPoints.length}/3)`;
   });
 
   document.getElementById('sb-run-dry')?.addEventListener('click', () => {
