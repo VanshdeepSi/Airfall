@@ -23,7 +23,7 @@ export function initModeSandbox(): void {
   let dryPoints: { x: number; y: number }[] = [];
 
   const HINTS: Record<SbMode, string> = {
-    drive: 'Drive: Click any preset task to watch real multi-select, menus, and window switches.',
+    drive: 'Pick a task to preview what Airfall would do.',
     guide: 'Guide: Hover over any control below — callout brackets snap cleanly around it without clicking.',
     watch: 'Watch: Move across the window to feel 60fps spring cursor tracking.',
     dry: 'Dry: Click controls below to mark steps 1 → 2 → 3, then click Run 3 Steps.',

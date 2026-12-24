@@ -4,8 +4,11 @@
 pub mod audio;
 pub mod ax;
 pub mod capture;
+pub mod checkpoint;
 pub mod input;
+pub mod ghost_worker;
 pub mod jpeg;
+pub mod lasso;
 pub mod monitor;
 pub mod ocr;
 pub mod open;
@@ -13,8 +16,10 @@ pub mod overlay;
 pub mod probe;
 pub mod recorder;
 pub mod sidecar;
+pub mod skills;
 pub mod speech_stt;
 pub mod tts;
+pub mod xray;
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 

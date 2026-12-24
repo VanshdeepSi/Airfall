@@ -272,6 +272,11 @@ fn handle_conn(mut stream: TcpStream, expected_token: &str) {
     }
 
     match (method, path) {
+        ("POST", "/v1/checkpoint") => write_json(&mut stream, "200 OK", &super::checkpoint::dispatch(&body)),
+        ("POST", "/v1/xray") => write_json(&mut stream, "200 OK", &super::xray::dispatch(&body)),
+        ("POST", "/v1/ghost") => write_json(&mut stream, "200 OK", &super::ghost_worker::dispatch(&body)),
+        ("POST", "/v1/status") => write_json(&mut stream, "200 OK", &super::skills::status()),
+        ("POST", "/v1/lasso/take") => write_json(&mut stream, "200 OK", &super::lasso::take()),
         ("GET", "/v1/health") => {
             write_json(&mut stream, "200 OK", &json!({ "ok": true }));
         }
@@ -336,18 +341,38 @@ fn handle_conn(mut stream: TcpStream, expected_token: &str) {
             Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
         },
         ("POST", "/v1/uia/type") => match serde_json::from_slice::<TypeReq>(&body) {
-            Ok(req) => match ax::type_manifest_element(req.manifest_id, req.id, &req.text, req.clear_first, req.press_enter) {
-                Ok(res) => write_json(&mut stream, "200 OK", &serde_json::to_value(res).unwrap_or_else(|_| json!({"ok":true}))),
-                Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
-            },
-            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+            Ok(req) => {
+                match ax::type_manifest_element(req.manifest_id, req.id, &req.text, req.clear_first, req.press_enter) {
+                    Ok(res) => write_json(
+                        &mut stream,
+                        "200 OK",
+                        &serde_json::to_value(res).unwrap_or_else(|_| json!({"ok":true})),
+                    ),
+                    Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+                }
+            }
+            Err(e) => write_json(
+                &mut stream,
+                "400 Bad Request",
+                &json!({ "ok": false, "error": format!("bad json: {e}") }),
+            ),
         },
         ("POST", "/v1/uia/scroll") => match serde_json::from_slice::<ScrollPaneReq>(&body) {
-            Ok(req) => match ax::scroll_manifest_pane(req.manifest_id, req.pane_id, req.percent, req.direction, req.large) {
-                Ok(res) => write_json(&mut stream, "200 OK", &serde_json::to_value(res).unwrap_or_else(|_| json!({"ok":true}))),
-                Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
-            },
-            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+            Ok(req) => {
+                match ax::scroll_manifest_pane(req.manifest_id, req.pane_id, req.percent, req.direction, req.large) {
+                    Ok(res) => write_json(
+                        &mut stream,
+                        "200 OK",
+                        &serde_json::to_value(res).unwrap_or_else(|_| json!({"ok":true})),
+                    ),
+                    Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+                }
+            }
+            Err(e) => write_json(
+                &mut stream,
+                "400 Bad Request",
+                &json!({ "ok": false, "error": format!("bad json: {e}") }),
+            ),
         },
         ("POST", "/v1/uia/select_item") => match serde_json::from_slice::<SelectItemReq>(&body) {
             Ok(req) => match ax::select_manifest_item(req.manifest_id, req.id) {
@@ -377,11 +402,22 @@ fn handle_conn(mut stream: TcpStream, expected_token: &str) {
             write_json(&mut stream, "200 OK", &serde_json::to_value(st).unwrap_or_else(|_| json!({"recording": false, "step_count": 0, "steps": []})));
         }
         ("POST", "/v1/capture/crop") => match serde_json::from_slice::<CropReq>(&body) {
-            Ok(req) => match capture::capture_physical_crop(req.x, req.y, &req.coord_space, req.size, req.frame_w, req.frame_h) {
-                Ok(crop) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "crop": crop })),
-                Err(e) => write_json(&mut stream, "500 Internal Server Error", &json!({ "ok": false, "error": e })),
-            },
-            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+            Ok(req) => {
+                match capture::capture_physical_crop(req.x, req.y, &req.coord_space, req.size, req.frame_w, req.frame_h)
+                {
+                    Ok(crop) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "crop": crop })),
+                    Err(e) => write_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &json!({ "ok": false, "error": e }),
+                    ),
+                }
+            }
+            Err(e) => write_json(
+                &mut stream,
+                "400 Bad Request",
+                &json!({ "ok": false, "error": format!("bad json: {e}") }),
+            ),
         },
         ("POST", "/v1/capture/ocr") => {
             let req = if body.is_empty() {

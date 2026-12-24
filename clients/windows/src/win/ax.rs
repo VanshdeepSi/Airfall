@@ -14,8 +14,8 @@
 //! password field.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, Sender};
 use std::sync::OnceLock;
+use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use freefall_client_core::backend::{Accessibility, AxAction};
@@ -607,9 +607,20 @@ fn is_leaf_control_type(ct: i32) -> bool {
 
 impl ManifestActor {
     fn new() -> Result<Self, String> {
+        Self::create(false)
+    }
+    fn create(background: bool) -> Result<Self, String> {
         unsafe {
-            let uia: IUIAutomation =
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(err("CUIAutomation"))?;
+            let uia: IUIAutomation = if background {
+                use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation2};
+                use windows::core::Interface;
+                let api: IUIAutomation2 =
+                    CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).map_err(err("Ghost UIA"))?;
+                api.SetAutoSetFocus(false).map_err(err("Ghost focus"))?;
+                api.cast().map_err(err("Ghost interface"))?
+            } else {
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(err("CUIAutomation"))?
+            };
             let cache = uia.CreateCacheRequest().map_err(err("manifest cache"))?;
             for id in property::CACHED {
                 cache.AddProperty(UIA_PROPERTY_ID(id)).map_err(err("manifest prop"))?;
@@ -646,10 +657,18 @@ impl ManifestActor {
             return Err("uia: no active desktop window found".into());
         };
 
+        self.walk_window(target_hwnd, t0)
+    }
+
+    fn walk_window(&mut self, target_hwnd: HWND, t0: Instant) -> Result<ActiveManifest, String> {
         let (owner_pid, core_raw) = probe::owner_of(target_hwnd);
         let pid = if owner_pid != 0 { owner_pid } else { probe::pid_of(target_hwnd) };
         let process = probe::image_path(pid)
-            .and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
+            .and_then(|p| {
+                std::path::Path::new(&p)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
             .unwrap_or_default();
         let title = win_title_text(target_hwnd);
         let window_class = win_class_name(target_hwnd);
@@ -1262,7 +1281,11 @@ impl ManifestActor {
                 0
             };
             let process = probe::image_path(eff_pid)
-                .and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
+                .and_then(|p| {
+                    std::path::Path::new(&p)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                })
                 .unwrap_or_default();
 
             let rel_x = ((x - win_rect[0]) as f64 / win_rect[2].max(1) as f64).clamp(0.0, 1.0);
@@ -1322,15 +1345,9 @@ fn manifest_tx() -> &'static Sender<ManifestCmd> {
                             reply,
                         } => {
                             let res = match actor.as_ref() {
-                                Some(a) => a.click_element(
-                                    manifest_id,
-                                    id,
-                                    &button,
-                                    count,
-                                    invoke_first,
-                                    hover_ms,
-                                    &modifiers,
-                                ),
+                                Some(a) => {
+                                    a.click_element(manifest_id, id, &button, count, invoke_first, hover_ms, &modifiers)
+                                }
                                 None => Err("uia: actor unavailable".into()),
                             };
                             let _ = reply.send(res);
@@ -1387,6 +1404,40 @@ fn manifest_tx() -> &'static Sender<ManifestCmd> {
             });
         tx
     })
+}
+
+/// Resolve a single fresh control inside exactly one background window.
+pub(super) fn background_element(
+    hwnd: isize,
+    id: u32,
+    name: &str,
+    automation: &str,
+    scroll: bool,
+) -> Option<IUIAutomationElement> {
+    let mut actor = ManifestActor::create(true).ok()?;
+    let manifest = actor.walk_window(probe::hwnd(hwnd), Instant::now()).ok()?;
+    if scroll {
+        manifest.scroll_panes.iter().find(|e| e.id == id && e.name == name)?;
+        return actor
+            .scroll_items
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.element.clone());
+    }
+    manifest
+        .elements
+        .iter()
+        .find(|e| e.id == id && e.name == name && e.automation_id == automation)?;
+    actor
+        .items
+        .iter()
+        .find(|e| e.id == id && !e.is_password)
+        .map(|e| e.element.clone())
+}
+
+/// Independent cache so a region read cannot invalidate a planner's element IDs.
+pub fn window_manifest(hwnd: isize) -> Result<ActiveManifest, String> {
+    ManifestActor::new()?.walk_window(probe::hwnd(hwnd), Instant::now())
 }
 
 pub fn active_window_manifest() -> Result<ActiveManifest, String> {

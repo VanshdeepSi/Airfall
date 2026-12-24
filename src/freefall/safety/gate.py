@@ -184,11 +184,31 @@ _REMOTE_SCRIPT = (
     rf"|{_FETCH}\s++[^|\s](?:(?!{_FETCH})[^\r\n])*?(?:{_PIPE}|>\()\s*+{_INTERP_TARGET}"
     rf"|{_INTERP_RUNS}"
 )
-DENY_TEXT = re.compile(
+_FULL_DENY = re.compile(
     r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
     rf"{_REMOTE_SCRIPT}|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I | re.M,
 )
+class _DenySearch:
+    """Skip repeated remote-script scans only when their required fetch is absent.
+
+    Every alternative of _REMOTE_SCRIPT contains _FETCH. Use the same regex
+    flags and the identical remaining branches. The original full pattern
+    remains the source for cross-language parity and bounded searches.
+    """
+
+    pattern = _FULL_DENY.pattern
+    flags = _FULL_DENY.flags
+    _fetch = re.compile(_FETCH, flags)
+    _local = re.compile(pattern.replace(_REMOTE_SCRIPT + "|", "", 1), flags)
+
+    def search(self, text, *args, **kwargs):
+        if len(text) > 256 and not args and not kwargs and not self._fetch.search(text):
+            return self._local.search(text)
+        return _FULL_DENY.search(text, *args, **kwargs)
+
+
+DENY_TEXT = _DenySearch()
 # Match command positions (including shell wrappers and pipelines) instead
 # of blocking ordinary prose such as "please format the report". The path
 # before the command is anything up to its last \ or /, except whitespace,

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'Release tag (e.g. v2.0.0)'
         required: false
-        default: 'v1.0.0'
+        default: 'v2.0.0'
 
 permissions:
   contents: read
@@ -53,6 +53,7 @@ jobs:
         run: |
           $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_TAG) { $env:INPUT_TAG } else { $env:REF_NAME }
           if (-not ($tag -match '^v')) { $tag = "v$tag" }
+          if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw "Expected a version tag" }
           $ver = $tag.TrimStart('v')
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -64,6 +65,7 @@ jobs:
             throw "pythonLocation env var missing from actions/setup-python"
           }
           if (Test-Path build\python) { Remove-Item -Recurse -Force build\python }
+          New-Item -ItemType Directory -Force -Path build | Out-Null
           Copy-Item -Recurse -Force $env:pythonLocation build\python
           & .\build\python\python.exe -m pip install --disable-pip-version-check --upgrade pip
           & .\build\python\python.exe -m pip install --disable-pip-version-check ".[voice]" "numpy==2.5.5"
@@ -104,7 +106,8 @@ jobs:
       - name: Verify staged Airfall.exe self-test
         shell: pwsh
         run: |
-          & .\release_dist\Airfall-windows-x64\Airfall.exe --self-test
+          $process = Start-Process -FilePath .\release_dist\Airfall-windows-x64\Airfall.exe -ArgumentList '--self-test' -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Airfall self-test failed" }
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -118,13 +121,41 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-release:
+  msi:
+    name: msi
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Rust toolchain (pinned)
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Build the MSI
+        shell: pwsh
+        run: clients/windows/packaging/build-msi.ps1 -HostPython python
+      - name: Install, check and remove the MSI
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem clients/windows/packaging/out -Filter "Freefall-*-x64.msi")
+          if ($msi.Count -ne 1) { throw "expected one built MSI, found $($msi.Count)" }
+          clients/windows/packaging/check-msi.ps1 -Msi $msi[0].FullName
+
+  release:
     name: publish-release
     needs: [build-windows-release]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -135,7 +166,15 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: airfall-windows-release
-          path: upload
+          path: dist
+
+      - name: Validate the release file allowlist and checksums
+        run: python3 scripts/ci/release_files.py dist
+      - name: Attest Windows packages
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: dist/*
+          create-storage-record: false
 
       - name: Publish GitHub Release
         env:
@@ -144,7 +183,7 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" upload/* --clobber
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" upload/* --title "Airfall $TAG — Windows 10 & 11" --generate-notes
+            gh release create "$TAG" dist/* --title "Airfall $TAG — Windows 10 & 11" --notes-file CHANGELOG.md
           fi

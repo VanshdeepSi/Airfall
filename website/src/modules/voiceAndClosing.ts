@@ -1,5 +1,3 @@
-import { CREATOR_CONFIG } from '../config/creator';
-
 interface VoiceSpec {
   freq: number;
   amp: number;
@@ -37,17 +35,6 @@ const LANG_PHRASES: Record<string, { display: string; speak: string; langTag: st
 export function initVoiceAndClosing(): void {
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
-  document.querySelectorAll<HTMLAnchorElement>('[data-creator]').forEach((a) => {
-    const key = a.dataset.creator as keyof typeof CREATOR_CONFIG | undefined;
-    if (key && CREATOR_CONFIG[key]) a.href = CREATOR_CONFIG[key];
-  });
-  document.querySelectorAll<HTMLElement>('[data-creator-text]').forEach((el) => {
-    const k = el.dataset.creatorText;
-    if (k === 'handle') el.textContent = CREATOR_CONFIG.handle;
-    else if (k === 'name') el.textContent = CREATOR_CONFIG.name;
-    else if (k === 'builtBy') el.textContent = `Built by ${CREATOR_CONFIG.name}`;
-  });
-
   // 1. Voice Preview Player (Static MP3 + Web Audio AnalyserNode + speechSynthesis Fallback)
   const canvas = document.getElementById('ribbon-canvas') as HTMLCanvasElement | null;
   const ctx = canvas?.getContext('2d') ?? null;
@@ -73,7 +60,7 @@ export function initVoiceAndClosing(): void {
   function setPlayUi(playing: boolean): void {
     isPlaying = playing;
     playBtn?.classList.toggle('playing', playing);
-    if (playLabel) playLabel.textContent = playing ? 'Stop' : 'Play Preview';
+    if (playLabel) playLabel.textContent = playing ? 'Stop' : 'Play sample';
   }
 
   function stopVoicePreview(): void {
@@ -208,7 +195,7 @@ export function initVoiceAndClosing(): void {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
-    window.addEventListener('resize', resize, { passive: true });
+    window.addEventListener('resize', () => { resize(); if (reduced) draw() }, { passive: true });
 
     canvas.addEventListener('pointerenter', () => {
       pointerBoost = 1.25;
@@ -217,14 +204,18 @@ export function initVoiceAndClosing(): void {
       pointerBoost = 1;
     });
 
+    let visible = true
+    let frame = 0
     const draw = () => {
+      frame = 0
+      if (!visible) return
       const w = canvas.clientWidth || 460;
       const h = canvas.clientHeight || 116;
       const mid = h / 2;
       const p = VOICE_PARAMS[curVoice] || VOICE_PARAMS.kore;
 
       // Sample real Web Audio energy or smooth speech envelope
-      let targetEnergy = 0.22; // calm gentle idle drift
+      let targetEnergy = 0.5; // calm gentle idle drift
       if (isPlaying && analyser && analyserBuf && currentAudio && !currentAudio.paused) {
         analyser.getByteFrequencyData(analyserBuf);
         let sum = 0;
@@ -269,9 +260,15 @@ export function initVoiceAndClosing(): void {
         }
         ctx.stroke();
       }
-      if (!reduced) requestAnimationFrame(draw);
+      if (!reduced) frame = requestAnimationFrame(draw);
     };
-    draw();
+    if (reduced) draw()
+    else {
+      new IntersectionObserver(entries => {
+        visible = entries[0].isIntersecting
+        if (visible && !frame) frame = requestAnimationFrame(draw)
+      }).observe(canvas)
+    }
   }
 
   document.querySelectorAll<HTMLButtonElement>('[data-vname]').forEach((b) => {
@@ -314,12 +311,12 @@ export function initVoiceAndClosing(): void {
       leftBtn: 'Video',
       rightBtn: 'Export',
       badBadge: 'Blocked in SQLite',
-      goodBadge: 'Locked for next time',
-      idleCaption: 'Code-Level Mistake Firewall blocks rejected clicks in local SQLite before execution.',
+      goodBadge: 'Rule saved',
+      idleCaption: 'The Mistake Firewall checks saved rules before a click.',
       stepCaptions: [
         'Blocked in local SQLite before click execution',
         'Rule scoped to app & task intent',
-        'Rerouted cleanly on try one',
+        'Check the next target',
       ],
       steps: [
         {
@@ -327,12 +324,12 @@ export function initVoiceAndClosing(): void {
           desc: 'Code-Level Mistake Firewall blocks that exact control before execution.',
         },
         {
-          title: 'Rule saves deterministically in local SQLite.',
-          desc: 'Scoped to app & task intent — not just a prompt suggestion.',
+          title: 'Airfall saves a rule on this PC.',
+          desc: 'The rule applies to this app and task.',
         },
         {
-          title: 'Next time, Airfall reroutes on try one.',
-          desc: 'Never repeats the same rejected click across future sessions.',
+          title: 'Airfall checks the next click.',
+          desc: 'A matching rule blocks the rejected control.',
         },
       ],
     },
@@ -341,7 +338,7 @@ export function initVoiceAndClosing(): void {
       leftBtn: 'Record',
       rightBtn: '.airfall',
       badBadge: '3 clicks captured',
-      goodBadge: 'Replays anywhere',
+      goodBadge: 'Ready for replay',
       idleCaption: 'Tell Airfall "watch how I do this", click once, and save a portable .airfall skill.',
       stepCaptions: [
         'Watch Me Do It · capturing UIA anchors & relative coords',
@@ -491,81 +488,4 @@ export function initVoiceAndClosing(): void {
       }, 6200),
     );
   });
-
-  // 3. 60s Free API Key Tabs
-  document.querySelectorAll<HTMLButtonElement>('[data-gtab]').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const k = tab.dataset.gtab;
-      if (!k) return;
-      document.querySelectorAll('[data-gtab]').forEach((b) => b.classList.toggle('active', b === tab));
-      document.querySelectorAll('.guide-panel').forEach((p) => p.classList.toggle('active', p.id === `gpanel-${k}`));
-    });
-  });
-
-  // 4. Tactile Keycaps + Real Esc
-  const toastEl = document.getElementById('sc-toast');
-  const escRow = document.getElementById('sc-esc-row');
-  const triggerRow = (row: HTMLElement) => {
-    row.classList.add('pressed');
-    window.setTimeout(() => row.classList.remove('pressed'), 180);
-    if (toastEl && row.dataset.scToast) toastEl.textContent = row.dataset.scToast;
-  };
-  document.querySelectorAll<HTMLElement>('.sc-key-row').forEach((row) => {
-    row.addEventListener('click', () => triggerRow(row));
-  });
-  window.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && escRow) triggerRow(escRow);
-  });
-
-  // 5. FAQ Accordion
-  document.querySelectorAll<HTMLElement>('.faq-item .faq-q').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const item = btn.closest('.faq-item');
-      if (!item) return;
-      const opening = !item.classList.contains('open');
-      document.querySelectorAll('.faq-item').forEach((x) => x.classList.remove('open'));
-      if (opening) item.classList.add('open');
-    });
-  });
-
-  // 6. Download Tabs & Copy
-  document.querySelectorAll<HTMLButtonElement>('[data-dl]').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const k = tab.dataset.dl;
-      if (!k) return;
-      document.querySelectorAll('[data-dl]').forEach((b) => b.classList.toggle('active', b === tab));
-      document.querySelectorAll('.dl-pane').forEach((p) => p.classList.toggle('active', p.id === `dl-${k}`));
-    });
-  });
-
-  const copyBtn = document.getElementById('copy-src');
-  const srcBox = document.getElementById('src-box');
-  if (copyBtn && srcBox) {
-    copyBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(srcBox.textContent || '');
-      } catch {
-        // Ignore restricted clipboard contexts
-      }
-      copyBtn.textContent = 'Copied ✓';
-      window.setTimeout(() => {
-        copyBtn.textContent = 'Copy';
-      }, 1800);
-    });
-  }
-
-  // 7. Magnetic CTA Pull
-  if (!reduced) {
-    document.querySelectorAll<HTMLElement>('.magnetic-btn').forEach((btn) => {
-      btn.addEventListener('pointermove', (ev) => {
-        const r = btn.getBoundingClientRect();
-        const dx = (ev.clientX - (r.left + r.width / 2)) * 0.14;
-        const dy = (ev.clientY - (r.top + r.height / 2)) * 0.18;
-        btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
-      });
-      btn.addEventListener('pointerleave', () => {
-        btn.style.transform = 'translate3d(0, 0, 0)';
-      });
-    });
-  }
 }

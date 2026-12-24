@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .time_machine import record_action
 import asyncio
 import http.client
 import json
@@ -123,9 +124,13 @@ class ShellClient:
             except Exception:
                 pass
 
+    async def native(self, route: str, **args) -> dict[str, Any]:
+        return await asyncio.to_thread(self._request_sync, "POST", "/v1/" + route, args, 7.0)
+
     async def uia_manifest(self) -> dict[str, Any]:
         return await asyncio.to_thread(self._request_sync, "GET", "/v1/uia/manifest", None, 2.0)
 
+    @record_action
     async def uia_click(
         self,
         element_id: int,
@@ -153,6 +158,7 @@ class ShellClient:
             4.5,
         )
 
+    @record_action
     async def input_click(
         self,
         x: float,
@@ -178,6 +184,7 @@ class ShellClient:
             4.5,
         )
 
+    @record_action
     async def multi_select_points(
         self,
         points: list[tuple[float, float]],
@@ -199,6 +206,7 @@ class ShellClient:
             8.0,
         )
 
+    @record_action
     async def uia_type(
         self,
         element_id: int,
@@ -319,6 +327,7 @@ class ShellClient:
             params["window"] = window
         return self._request_sync("GET", f"/v1/capture/raw?{urlencode(params)}", None, 1.5)
 
+    @record_action
     async def open_app(self, target: str) -> dict[str, Any]:
         return await asyncio.to_thread(self._request_sync, "POST", "/v1/open_app", {"target": target}, 9.5)
 

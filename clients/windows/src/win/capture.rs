@@ -64,7 +64,7 @@ pub fn set_excluded_apps(names: &[String]) {
     }
 }
 
-fn excluded_apps_snapshot() -> Vec<String> {
+pub(super) fn excluded_apps_snapshot() -> Vec<String> {
     EXCLUDED_APPS
         .get()
         .and_then(|m| m.lock().ok().map(|g| g.clone()))
@@ -394,7 +394,7 @@ impl WinCapture {
         Ok((img, m.rect))
     }
 
-    fn window_image(&mut self, hwnd: isize) -> Result<&Bgra, String> {
+    pub(super) fn window_image(&mut self, hwnd: isize) -> Result<&Bgra, String> {
         if !self.streams.contains_key(&hwnd) {
             // SAFETY: a top-level window handle of the bound target, checked by the caller.
             let item: GraphicsCaptureItem =
@@ -566,7 +566,34 @@ fn grab_primary_gdi_bgra() -> Result<RawCaptureSnapshot, String> {
     let m = list.first().ok_or("capture: no monitor")?;
     let w = (m.rect[2] - m.rect[0]).max(1) as i32;
     let h = (m.rect[3] - m.rect[1]).max(1) as i32;
-    let dpi_scale = monitor_dpi_scale(m.handle);
+    grab_rect([m.rect[0], m.rect[1], w, h], monitor_dpi_scale(m.handle))
+}
+
+pub(super) fn screen_region(rect: [i32; 4]) -> Result<Bgra, String> {
+    let [x, y, w, h] = rect;
+    if w <= 0 || h <= 0 || i64::from(w) * i64::from(h) > 32_000_000 {
+        return Err("Invalid selection".into());
+    }
+    let excluded = excluded_apps_snapshot();
+    if !excluded.is_empty()
+        && super::open::list_windows().iter().any(|win| {
+            let [a, b, c, d] = win.rect;
+            !win.minimized
+                && a < i64::from(x + w)
+                && b < i64::from(y + h)
+                && a + c > i64::from(x)
+                && b + d > i64::from(y)
+                && excluded
+                    .iter()
+                    .any(|ex| win.process.to_lowercase().contains(ex) || win.title.to_lowercase().contains(ex))
+        })
+    {
+        return Err("Selection overlaps an excluded app".into());
+    }
+    Ok(grab_rect(rect, 1.0)?.bgra)
+}
+
+fn grab_rect([x, y, w, h]: [i32; 4], dpi_scale: f64) -> Result<RawCaptureSnapshot, String> {
     unsafe {
         let screen_dc = GetDC(None);
         if screen_dc.is_invalid() {
@@ -596,7 +623,7 @@ fn grab_primary_gdi_bgra() -> Result<RawCaptureSnapshot, String> {
             return Err("capture: CreateDIBSection failed".into());
         };
         let old = SelectObject(mem_dc, hbm.into());
-        let ok = BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), m.rect[0], m.rect[1], SRCCOPY | CAPTUREBLT).is_ok();
+        let ok = BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), x, y, SRCCOPY | CAPTUREBLT).is_ok();
         let len = (w as usize) * (h as usize) * 4;
         let mut data = vec![0u8; len];
         if ok && !bits.is_null() {
@@ -618,7 +645,7 @@ fn grab_primary_gdi_bgra() -> Result<RawCaptureSnapshot, String> {
                 height: h as u32,
                 data,
             },
-            origin: [m.rect[0], m.rect[1]],
+            origin: [x, y],
             dpi_scale,
             captured_at: Instant::now(),
         })

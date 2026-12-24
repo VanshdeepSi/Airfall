@@ -14,7 +14,7 @@ use serde::Deserialize;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_COLOR, COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
     COREWEBVIEW2_PERMISSION_STATE_ALLOW, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2,
-    ICoreWebView2Controller, ICoreWebView2Controller2,
+    ICoreWebView2Controller, ICoreWebView2Controller2, ICoreWebView2File, ICoreWebView2WebMessageReceivedEventArgs2,
 };
 use webview2_com::{
     CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -39,18 +39,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, SetCurrentProcessExplicitAppUserModelID,
-    ShellExecuteW, Shell_NotifyIconW,
+    Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW,
-    GetWindowRect, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, ICONINFO, IMAGE_ICON, IsIconic, IsWindowVisible,
-    LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-    SIZE_MINIMIZED, SPI_GETWORKAREA, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage,
-    WDA_EXCLUDEFROMCAPTURE, GWLP_USERDATA, IDC_ARROW, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_EXITSIZEMOVE,
-    WM_HOTKEY, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_QUIT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WNDCLASSW,
+    DestroyWindow, DispatchMessageW, FindWindowW, GWLP_USERDATA, GetClientRect, GetCursorPos, GetMessageW,
+    GetWindowLongPtrW, GetWindowRect, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, ICONINFO, IDC_ARROW, IMAGE_ICON,
+    IsIconic, IsWindowVisible, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, MF_STRING, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassW, SIZE_MINIMIZED, SPI_GETWORKAREA, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNA,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowDisplayAffinity,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN,
+    TrackPopupMenu, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+    WM_EXITSIZEMOVE, WM_HOTKEY, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_QUIT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WNDCLASSW,
     WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
@@ -89,7 +89,14 @@ enum JsMsg {
     SetPtt { down: bool },
     ToggleMic { active: bool },
     ToggleLive,
-    SetMode { mode: String },
+    SetMode {
+        mode: String,
+    },
+    Ghost {
+        enabled: bool,
+    },
+    Lasso,
+    FileDrop,
     StopAll,
     StopTask,
     StopWatch,
@@ -379,6 +386,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     if !ptr.is_null() {
         let ctx = unsafe { &mut *ptr };
         match msg {
+            windows::Win32::UI::WindowsAndMessaging::WM_DROPFILES => {
+                freefall_windows::win::ghost_worker::drop_file(wparam);
+                return LRESULT(0);
+            }
             WM_SNAPSHOT => {
                 push_snapshot(ctx);
                 return LRESULT(0);
@@ -397,33 +408,29 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 snap_to_top_edge(hwnd);
                 return LRESULT(0);
             }
-            WM_HOTKEY => {
-                match wparam.0 as i32 {
-                    HOTKEY_CYCLE_MODE => {
-                        ctx.worker.send(UiAction::CycleMode);
-                        return LRESULT(0);
-                    }
-                    HOTKEY_SUMMON => {
-                        let visible = unsafe { IsWindowVisible(hwnd) }.as_bool() && !unsafe { IsIconic(hwnd) }.as_bool();
-                        if visible {
-                            let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
-                        } else {
-                            show_and_focus(hwnd);
-                            if let Some(wv) = ctx.webview.borrow().as_ref() {
-                                let _ = unsafe {
-                                    wv.PostWebMessageAsJson(&HSTRING::from(r#"{"_focus_input":true}"#))
-                                };
-                            }
-                        }
-                        return LRESULT(0);
-                    }
-                    HOTKEY_TOGGLE_LIVE => {
-                        ctx.worker.send(UiAction::ToggleLive);
-                        return LRESULT(0);
-                    }
-                    _ => {}
+            WM_HOTKEY => match wparam.0 as i32 {
+                HOTKEY_CYCLE_MODE => {
+                    ctx.worker.send(UiAction::CycleMode);
+                    return LRESULT(0);
                 }
-            }
+                HOTKEY_SUMMON => {
+                    let visible = unsafe { IsWindowVisible(hwnd) }.as_bool() && !unsafe { IsIconic(hwnd) }.as_bool();
+                    if visible {
+                        let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+                    } else {
+                        show_and_focus(hwnd);
+                        if let Some(wv) = ctx.webview.borrow().as_ref() {
+                            let _ = unsafe { wv.PostWebMessageAsJson(&HSTRING::from(r#"{"_focus_input":true}"#)) };
+                        }
+                    }
+                    return LRESULT(0);
+                }
+                HOTKEY_TOGGLE_LIVE => {
+                    ctx.worker.send(UiAction::ToggleLive);
+                    return LRESULT(0);
+                }
+                _ => {}
+            },
             WM_CLOSE => {
                 // Closing from taskbar/Alt+F4 minimizes cleanly so Airfall keeps running;
                 // exit only via right-click "Close Airfall" in the taskbar tray.
@@ -464,7 +471,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     IDM_CLEAR => ctx.worker.send(UiAction::ClearOverlay),
                     IDM_STOP => {
                         session_worker::trigger_emergency_stop();
-                        ctx.worker.send(UiAction::StopAll);
                     }
                     IDM_QUIT => {
                         let nid = tray_nid(hwnd, ctx.tray_icon);
@@ -617,9 +623,31 @@ fn init_webview(
                                 JsMsg::SetMode { mode } => {
                                     let _ = worker.send(UiAction::SetMode(mode));
                                 }
+                                JsMsg::Ghost { enabled } => {
+                                    freefall_windows::win::ghost_worker::ENABLED
+                                        .store(enabled, std::sync::atomic::Ordering::SeqCst);
+                                    if !enabled {
+                                        freefall_windows::win::ghost_worker::stop()
+                                    }
+                                    let _ = worker.send(UiAction::MemoryRefresh);
+                                }
+                                JsMsg::FileDrop => {
+                                    if let Ok(ext) = args.cast::<ICoreWebView2WebMessageReceivedEventArgs2>()
+                                        && let Ok(objects) = ext.AdditionalObjects()
+                                        && let Ok(item) = objects.GetValueAtIndex(0)
+                                        && let Ok(file) = item.cast::<ICoreWebView2File>()
+                                    {
+                                        let mut path = PWSTR::null();
+                                        if file.Path(&mut path).is_ok() {
+                                            freefall_windows::win::ghost_worker::enqueue_drop(
+                                                CoTaskMemPWSTR::from(path).to_string(),
+                                            );
+                                        }
+                                    }
+                                }
+                                JsMsg::Lasso => freefall_windows::win::lasso::toggle(),
                                 JsMsg::StopAll | JsMsg::StopTask => {
                                     session_worker::trigger_emergency_stop();
-                                    let _ = worker.send(UiAction::StopAll);
                                 }
                                 JsMsg::StopWatch => {
                                     let _ = worker.send(UiAction::StopWatch);
@@ -827,6 +855,7 @@ fn run_app() -> Result<(), String> {
     .map_err(|e| format!("CreateWindowExW: {e}"))?;
 
     unsafe {
+        freefall_windows::win::ghost_worker::accept_files(hwnd);
         // Hide Airfall's own floating bar from screen captures sent to Gemini.
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let dark: i32 = 1;

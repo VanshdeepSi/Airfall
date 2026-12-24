@@ -1,5 +1,6 @@
 """One app, one task store and at most one acting turn at a time."""
 
+from ..live.time_machine import transaction
 import asyncio
 import json
 import math
@@ -705,12 +706,16 @@ class Session:
                         return
                     if self.turn_busy():
                         await self.stop(notify=False)
+                    from ..live.local_commands import route
+                    if await route(self, text):
+                        return
                     self.live.agent_text = ""
                     await self.emit("live.transcript", role="user", text=text[-400:], final=True)
                     try:
                         if f := self.ring.newest():
                             await self.live.backend.send_frame(f)
-                        await self.live.backend.send_text(text)
+                        from ..live.lasso import context
+                        await self.live.backend.send_text(await context(self, text, backend=self.live.backend))
                     except Exception as exc:
                         log(f"live text forward error ({type(exc).__name__}): {exc}")
                         await self.emit("error", code="live", message=f"Live session busy: {error_text(exc)}"[:240])
@@ -1017,6 +1022,9 @@ class Session:
         self.validate_mode(mode or self.mode)
         routine = None
         if user and key is None and provider is None:
+            from ..live.local_commands import route
+            if (mode or self.mode) == self.mode and await route(self, text):
+                return {"state": "running", "title": text}
             routine = routines.match(self.routines, text)
             if routine and (
                 not self.private_capture or routine.target != self.target_app or (mode or self.mode) == "guide"
@@ -1161,19 +1169,23 @@ class Session:
         )
         return any(m in low for m in markers)
 
+    @transaction
     async def plan(self, b, t, routine=None):
         candidate = None
         try:
-            await self.label("Thinking...")
+            await self.label("Thinking")
             await self.publish_tasks()
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh()
                 self.planning = b
                 try:
                     if routine is None:
-                        prov_spec = getattr(b.cfg, "provider", "") or self.cfg.provider
+                        from ..live.lasso import context
+                        await context(self, t.title, planner=b)
+                        prov_spec = getattr(getattr(b, "cfg", None), "provider", "") or self.cfg.provider
                         is_gemini_user_chat = (
-                            split_spec(prov_spec)[0] == "gemini"
+                            getattr(getattr(b, "cfg", None), "provider", None)
+                            and split_spec(prov_spec)[0] == "gemini"
                             and not scripted(prov_spec)
                         )
                         cooldown_until = self._rest_cooldown.get(prov_spec, 0.0)
@@ -1190,7 +1202,8 @@ class Session:
                             if (
                                 is_gemini_user_chat
                                 and result.status == "error"
-                                and not b.confirmed
+                                and split_spec(getattr(result, "failed_model", "") or prov_spec)[0] == "gemini"
+                                and not getattr(b, "confirmed", None)
                                 and not b.said
                                 and self._is_transient_gemini_rest_failure(failure_message(result))
                             ):
@@ -1229,6 +1242,8 @@ class Session:
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status in ("done", "asked"):
+                from ..live.skill_compiler import verified_plan
+                verified_plan(self, b, t, result)
                 self.tasks.note(result.summary or result.status, t.id)
                 if getattr(b, "recording", None) is not None:
                     candidate = b.recording.candidate(result.status)
@@ -1299,6 +1314,7 @@ class Session:
         p = self.request_pointer
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
+    @transaction
     async def run_instant(self, t, intent, decider=None):
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called."""
@@ -1594,6 +1610,8 @@ class Session:
 
     async def stop(self, notify=True):
         self.stopping = True
+        from ..live import xray
+        xray.stop(self)
         try:
             cancelled = []
             tools = []
@@ -1859,7 +1877,8 @@ class Session:
                         await preview_sess.close()
                 return {"ok": chunks_sent > 0, "voice": voice, "chunks": chunks_sent}
             case "memory_list":
-                return self.memory_store.list_all()
+                from ..live.time_machine import history
+                return {**self.memory_store.list_all(), "rewind": history(self)}
             case "memory_pin":
                 ok = self.memory_store.pin_item(str(args.get("kind") or "rule"), int(args["id"]), bool(args.get("pinned", True)))
                 return {"ok": ok}
@@ -1905,6 +1924,9 @@ class Session:
                 skill = self.memory_store.get_learned_skill(skill_ref)
                 if skill is None:
                     return {"ok": False, "error": f"skill {skill_ref!r} not found"}
+                if skill.get("compile_version"):
+                    from ..live.local_commands import launch, replay
+                    return await launch(self, replay(self, skill, params))
                 if self.live is not None:
                     return await self.live.tool_run_learned_skill(name_or_id=skill["id"], params=params)
                 from ..live.skills import replay_learned_skill_standalone
@@ -1972,6 +1994,7 @@ class Session:
                 self.ui_mode = str(args.get("ui_mode") or req_mode)
                 if "drive_consent" in args:
                     self.cfg.drive_consent = bool(args["drive_consent"])
+                    self.consent = self.drive_consent(args["drive_consent"])
                 if req_mode in {"guide", "dry-run"} and self.live is not None and self.live.autonomous.running:
                     cur_t = self.live.autonomous.current_task
                     if cur_t is not None and not cur_t.done():

@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "2.0.0"
 #endif
 #ifndef RepoRoot
   #define RepoRoot "..\..\.."
@@ -57,14 +57,3 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\Airfall.exe"; Description: "{cm:LaunchProgram,Airfall}"; Flags: nowait postinstall skipifsilent
-
-[Code]
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  ResultCode: Integer;
-begin
-  Exec('taskkill.exe', '/F /IM Airfall.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /IM Kestrel.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /IM freefall-windows.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Result := '';
-end;

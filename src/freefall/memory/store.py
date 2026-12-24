@@ -342,6 +342,8 @@ class MemoryStore:
                 CREATE INDEX IF NOT EXISTS idx_learned_skills_app ON learned_skills(app_process);
                 """
             )
+            from ..live.skill_compiler import migrate
+            migrate(self._conn)
             self._conn.commit()
 
     def close(self) -> None:
@@ -757,6 +759,7 @@ class MemoryStore:
                     """,
                     (triggers_j, steps_j, now, sid),
                 )
+                self._compile(sid, steps)
                 self._conn.commit()
                 return sid
             cur = self._conn.execute(
@@ -766,8 +769,27 @@ class MemoryStore:
                 """,
                 (clean_name, triggers_j, norm_app, steps_j, now, now),
             )
+            self._compile(cur.lastrowid, steps)
             self._conn.commit()
             return int(cur.lastrowid)
+
+    def _compile(self, sid, steps):
+        from ..live.skill_compiler import persist
+        persist(self._conn, sid, steps)
+
+    def compiled_success(self, skill, steps, healed):
+        with self._lock, self._conn:
+            if healed:
+                cur = self._conn.execute(
+                    "UPDATE learned_skills SET steps_json=?,last_healed_at=?,verified_runs=verified_runs+1,"
+                    " updated_at=? WHERE id=? AND updated_at=?",
+                    (json.dumps(steps), time.time(), time.time(), skill["id"], skill["updated_at"]))
+                if cur.rowcount:
+                    self._compile(skill["id"], steps)
+            else:
+                self._conn.execute(
+                    "UPDATE learned_skills SET zero_token_runs=zero_token_runs+1,verified_runs=verified_runs+1 "
+                    "WHERE id=? AND updated_at=?", (skill["id"], skill["updated_at"]))
 
     def _row_to_skill(self, r: sqlite3.Row) -> dict[str, Any]:
         try:
@@ -781,6 +803,10 @@ class MemoryStore:
         return {
             "id": int(r["id"]),
             "name": r["name"],
+            "compiled_ir_json": r["compiled_ir_json"],
+            "compile_version": r["compile_version"],
+            "zero_token_runs": r["zero_token_runs"],
+            "last_healed_at": r["last_healed_at"],
             "trigger_phrases": triggers if isinstance(triggers, list) else [],
             "app_process": r["app_process"],
             "steps": steps if isinstance(steps, list) else [],
@@ -872,6 +898,7 @@ class MemoryStore:
                     "UPDATE learned_skills SET steps_json = ?, updated_at = ? WHERE id = ?",
                     (steps_j, now, int(skill_id)),
                 )
+            self._compile(skill_id, steps)
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -923,6 +950,8 @@ class MemoryStore:
         steps = skill.get("steps")
         if not name or not isinstance(steps, list) or not steps:
             raise ValueError("Invalid .airfall skill file: 'name' and non-empty 'steps' required")
+        from ..live.skill_compiler import compile_steps
+        compile_steps(steps)
         triggers = skill.get("trigger_phrases")
         if not isinstance(triggers, list):
             triggers = [name]

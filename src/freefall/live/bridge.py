@@ -79,6 +79,7 @@ class VoiceBridgeBackend:
         self._system = ""
         self._tools: Sequence[ToolSpec] = ()
         self._history: list[Message] = []
+        self.local_command = None
         self._last_frame: Frame | None = None
         self.frames_sent = 0
         self.reconnects = 0
@@ -154,6 +155,8 @@ class VoiceBridgeBackend:
         if not text or self._aborted or self._closed:
             return
         await self._queue.put(LiveEvent("transcript_in", text=text, final=True))
+        if self.local_command and await self.local_command(text):
+            return
         await self._start_turn(text)
 
     async def send_frame(self, frame: Frame, note: str = "") -> bool:

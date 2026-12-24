@@ -96,6 +96,12 @@ pub fn user_input_count() -> u64 {
     USER_INPUT.load(Ordering::SeqCst)
 }
 
+pub(super) fn stop_requested() {
+    if let Some(cb) = ABORT_CB.get().and_then(|m| m.lock().ok()?.clone()) {
+        cb()
+    }
+}
+
 fn forward(e: Option<UserEvent>) {
     if let Some(e) = &e
         && hooks::counts_as_user_input(e)
@@ -117,7 +123,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         let msg = wparam.0 as u32;
         let is_down = matches!(msg, hooks::WM_KEYDOWN | hooks::WM_SYSKEYDOWN);
         if is_down && k.vkCode == 0x1B && k.dwExtraInfo != crate::keys::EXTRA_INFO {
-            let now_ms = CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64;
+            let now_ms = CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
             let prev_ms = LAST_ESC_MS.swap(now_ms, Ordering::SeqCst);
             if prev_ms > 0 && now_ms.saturating_sub(prev_ms) <= 450 {
                 LAST_ESC_MS.store(0, Ordering::SeqCst);
@@ -183,6 +189,9 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
         // SAFETY: for HC_ACTION, lparam points to an MSLLHOOKSTRUCT.
         let m = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
         let msg = wparam.0 as u32;
+        if msg == hooks::WM_LBUTTONDOWN && m.flags & 1 == 0 && m.dwExtraInfo != crate::keys::EXTRA_INFO {
+            super::xray::click(m.pt.x, m.pt.y);
+        }
         if DEMO_ACTIVE.load(Ordering::Relaxed)
             && m.dwExtraInfo != crate::keys::EXTRA_INFO
             && matches!(msg, hooks::WM_LBUTTONDOWN | hooks::WM_RBUTTONDOWN | hooks::WM_MBUTTONDOWN)

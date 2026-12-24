@@ -84,6 +84,7 @@ fn airfall_live_windows_e2e() {
 
     let now = Instant::now();
     ov.add_shape(OverlayShape::Circle {
+        fill: 0.0,
         id: Some("e2e_circle".into()),
         cx: cx_norm,
         cy: cy_norm,

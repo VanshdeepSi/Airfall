@@ -40,7 +40,10 @@ def test_a_second_holder_is_refused_and_the_lock_is_let_go():
 
 def test_another_process_holds_it_until_it_dies():
     holder = subprocess.Popen(
-        [sys.executable, "-c", HOLDER, str(acting.lock_path())],
+        # A Windows venv executable is a redirector. Killing the redirector
+        # leaves its child (the actual lock holder) alive until stdin closes.
+        [sys._base_executable if os.name == "nt" else sys.executable,
+         "-c", HOLDER, str(acting.lock_path())],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,

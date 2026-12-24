@@ -14,6 +14,7 @@ the screen; its function calls become Airfall line commands.
 
 from __future__ import annotations
 
+from .time_machine import transaction
 import asyncio
 import inspect
 import json
@@ -591,6 +592,8 @@ TOOLS = [
                 "color": {"type": "string", "description": "Color name or #RRGGBB, e.g. green, red, amber, cyan."},
                 "label": {"type": "string"},
                 "id": {"type": "string"},
+                "duration_s": {"type":"number", "description":"Seconds to show. Zero keeps it until cleared."},
+                "fill": {"type":"string","enum":["hollow","translucent","solid"]},
                 "unit": _UNIT_SCHEMA,
             },
             "required": ["x", "y"],
@@ -609,6 +612,8 @@ TOOLS = [
                 "color": {"type": "string"},
                 "label": {"type": "string"},
                 "id": {"type": "string"},
+                "duration_s": {"type":"number", "description":"Seconds to show. Zero keeps it until cleared."},
+                "fill": {"type":"string","enum":["hollow","translucent","solid"]},
                 "unit": _UNIT_SCHEMA,
             },
             "required": ["x", "y", "width", "height"],
@@ -627,6 +632,7 @@ TOOLS = [
                 "color": {"type": "string"},
                 "label": {"type": "string"},
                 "id": {"type": "string"},
+                "duration_s": {"type":"number", "description":"Seconds to show. Zero keeps it until cleared."},
                 "unit": _UNIT_SCHEMA,
             },
             "required": ["from_x", "from_y", "to_x", "to_y"],
@@ -645,6 +651,7 @@ TOOLS = [
                 "text_color": {"type": "string"},
                 "color": {"type": "string"},
                 "id": {"type": "string"},
+                "duration_s": {"type":"number", "description":"Seconds to show. Zero keeps it until cleared."},
                 "unit": _UNIT_SCHEMA,
             },
             "required": ["x", "y", "text"],
@@ -873,6 +880,9 @@ class LiveAgent:
     ):
         self.s = session
         self.backend = backend
+        if hasattr(backend, "local_command"):
+            from .local_commands import route
+            backend.local_command = lambda text: route(self.s, text)
         self.resolver = resolver
         self.decider = decider
         self.crop_below = crop_below
@@ -907,6 +917,7 @@ class LiveAgent:
         self.denials = 0
         self.last_act_t: float | None = None
         self.agent_text = ""
+        self._local_turn = False
         self.user_text = ""
         self.closed = False
         self._watches: dict[str, asyncio.Task] = {}
@@ -1165,6 +1176,9 @@ class LiveAgent:
                 if ev.call_id in self._answered:
                     await self._reply(ev, self._answered[ev.call_id])
                 return
+            if getattr(self, "_local_turn", False):
+                await self._reply(ev, {"ok": False, "error": "Handled locally. Do not perform or repeat this task."})
+                return
             t = asyncio.create_task(self._tool(ev))
             self.tasks.add(t)
             if ev.call_id:
@@ -1188,7 +1202,10 @@ class LiveAgent:
                     self._cancelled_calls.add(cid_str)
                     task.cancel()
         elif ev.kind == "transcript_in":
-            self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
+            if ev.final and self.backend.__class__.__module__.endswith(".gemini") and self.user_text and not ev.text.startswith(self.user_text):
+                self.user_text += ev.text
+            else:
+                self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
             if ev.final:
@@ -1203,6 +1220,15 @@ class LiveAgent:
                         self.autonomous.current_task.cancel()
                     self.cancel_tools()
                     await s.stop()
+                elif self.shell.available and self.backend.__class__.__module__.endswith(".gemini"):
+                    from .local_commands import route
+                    if not s.turn_busy() and await route(s, self.user_text.strip()):
+                        self._local_turn = True
+                        return
+                    from .lasso import context
+                    grounded = await context(s, self.user_text, backend=self.backend)
+                    if grounded != self.user_text:
+                        await self.backend.send_text(grounded.removesuffix(self.user_text))
         elif ev.kind == "transcript_out":
             self.agent_text += ev.text
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
@@ -1213,6 +1239,7 @@ class LiveAgent:
             self.metrics.speech_events.append((s.clock.now(), ev.active))
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
+                self._local_turn = False
                 self.user_text = ""
                 self.last_voice_t = s.clock.now()
                 if f := s.ring.newest():
@@ -1227,6 +1254,7 @@ class LiveAgent:
             self.metrics.interrupts += 1
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
+            self._local_turn = False
             if self.agent_text.strip():
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
                 await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
@@ -1258,6 +1286,7 @@ class LiveAgent:
         return "Thinking..."
 
     # ------------------------------------------------------------------- tools
+    @transaction
     async def _tool(self, ev: LiveEvent) -> None:
         t0 = self.s.clock.now()
         self.last_tool_t = t0
@@ -1309,7 +1338,10 @@ class LiveAgent:
         if ev.name not in {"show_action_beacon", "clear_overlay", "say"}:
             await self._set_progress(self._progress_label_for_tool(ev.name))
         try:
-            result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
+            if getattr(self.s, "ghost_active", False) and ev.name != "say":
+                result = {"ok": False, "error": "Ghost is working. Foreground input is disabled."}
+            else:
+                result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
         except asyncio.CancelledError:
             if ev.call_id in self._cancelled_calls:
                 self._cancelled_calls.discard(ev.call_id)
@@ -1983,6 +2015,9 @@ class LiveAgent:
             await self.s.label(f"Running skill: {skill['name']}")
         except Exception:
             pass
+        if skill.get("compile_version"):
+            from .local_commands import replay
+            return await replay(self.s, skill, params)
         return await replay_learned_skill(self, skill, params=params, memory_store=self.memory)
 
     async def tool_click_element(
@@ -2716,9 +2751,15 @@ class LiveAgent:
         label: str = "",
         id: str = "",
         unit: str = "norm1000",
+        duration_s: float | None = None,
+        fill: str = "hollow",
     ) -> dict:
         cx, cy = self._pt(x, y, unit)
         r = self._radius(radius, unit)
+        if duration_s is not None or fill != "hollow":
+            from .ink import styled
+            return await styled(self.s, "circle", duration_s, color,
+                                self._clean_overlay_label(label), id, x=cx, y=cy, r=r, fill=fill)
         parts = ["circle", str(cx), str(cy), str(r)]
         if lbl := self._clean_overlay_label(label):
             parts.append(quote(lbl))
@@ -2738,9 +2779,15 @@ class LiveAgent:
         label: str = "",
         id: str = "",
         unit: str = "norm1000",
+        duration_s: float | None = None,
+        fill: str = "hollow",
     ) -> dict:
         bx, by = self._pt(x, y, unit)
         bw, bh = self._size(width, height, unit)
+        if duration_s is not None or fill != "hollow":
+            from .ink import styled
+            return await styled(self.s, "rect", duration_s, color,
+                                self._clean_overlay_label(label), id, x=bx, y=by, w=bw, h=bh, fill=fill)
         parts = ["box", str(bx), str(by), str(bw), str(bh)]
         if lbl := self._clean_overlay_label(label):
             parts.append(quote(lbl))
@@ -2760,9 +2807,14 @@ class LiveAgent:
         label: str = "",
         id: str = "",
         unit: str = "norm1000",
+        duration_s: float | None = None,
     ) -> dict:
         x1, y1 = self._pt(from_x, from_y, unit)
         x2, y2 = self._pt(to_x, to_y, unit)
+        if duration_s is not None:
+            from .ink import styled
+            return await styled(self.s, "arrow", duration_s, color,
+                                self._clean_overlay_label(label), id, x1=x1, y1=y1, x2=x2, y2=y2)
         parts = ["arrow", str(x1), str(y1), str(x2), str(y2)]
         if lbl := self._clean_overlay_label(label):
             parts.append(quote(lbl))
@@ -2782,6 +2834,7 @@ class LiveAgent:
         color: str = "amber",
         id: str = "",
         unit: str = "norm1000",
+        duration_s: float | None = None,
     ) -> dict:
         clean = (text or "").strip()[:500]
         if not clean:
@@ -2797,7 +2850,9 @@ class LiveAgent:
         }
         if id and id.strip():
             params["id"] = re.sub(r"[^A-Za-z0-9_-]", "", id.strip())[:24]
-        await self.s.emit("ink.draw", shape="rect", params=params, color=color or "amber", ttl_ms=20_000)
+        from .ink import duration_ms
+        await self.s.emit("ink.draw", shape="rect", params=params, color=color or "amber",
+                          ttl_ms=duration_ms(duration_s, 20_000))
         return {"ok": True, "rendered": "callout", "x": px, "y": py}
 
     async def tool_show_action_beacon(

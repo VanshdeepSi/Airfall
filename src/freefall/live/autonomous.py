@@ -7,6 +7,7 @@ Layer 1 AttemptLog retry hard-blocking, and Layer 2 SQLite cross-session memory.
 
 from __future__ import annotations
 
+from .time_machine import transaction
 import asyncio
 import json
 import re
@@ -108,6 +109,7 @@ class AutonomousExecutor:
                 pass
         return None
 
+    @transaction
     async def run_goal(self, goal: str, *, max_steps: int = 20) -> dict[str, Any]:
         clean_goal = " ".join((goal or "").split())
         if not clean_goal:
@@ -120,6 +122,8 @@ class AutonomousExecutor:
         cap = max(1, min(int(max_steps or 20), 25))
         history: list[str] = []
         last_app = "desktop"
+        from .skill_compiler import Recorder, match
+        trace = Recorder()
         planner = self._planner_provider()
         if planner is None:
             self.running = False
@@ -131,7 +135,14 @@ class AutonomousExecutor:
             if self.memory is not None:
                 init_manifest = await self.grounder.fetch_manifest() if self.grounder is not None else None
                 init_app = ((init_manifest or {}).get("process") or "desktop").removesuffix(".exe")
+                if hasattr(self.memory, "list_learned_skills"):
+                    found = match(self.memory.list_learned_skills(init_app), clean_goal, init_app.lower())
+                    if found:
+                        from .local_commands import replay
+                        return await replay(self.s, *found)
                 matched_skill = self.memory.match_learned_skill(init_app, clean_goal)
+                if matched_skill and matched_skill.get("compile_version"):
+                    matched_skill = None
                 if matched_skill is not None:
                     await self._set_ticker(init_app.title(), f"Running skill: {matched_skill['name']}")
                     from .skills import replay_learned_skill
@@ -217,6 +228,8 @@ class AutonomousExecutor:
                 act = str(plan.get("action") or "").strip().lower()
                 if act == "done":
                     summary = str(plan.get("summary") or clean_goal)
+                    if self.memory and getattr(self.s, "mode", "") == "drive" and hasattr(self.memory, "get_learned_skill"):
+                        trace.save(self.memory, clean_goal, last_app)
                     await self._set_ticker(last_app.title(), summary)
                     if self.memory is not None and self.attempt_log is not None:
                         await self.memory.distill_outcome(
@@ -256,6 +269,8 @@ class AutonomousExecutor:
                     if approved is not True:
                         return {"ok": False, "error": "cancelled by user confirmation", "steps": step, "history": history}
 
+                if act not in ("click_element", "type_into_element", "hotkey", "type_text"):
+                    trace.valid = False
                 if act == "open_app":
                     name = str(plan.get("name") or "")
                     await self._set_ticker(last_app.title(), f"Focusing window...")
@@ -278,6 +293,7 @@ class AutonomousExecutor:
                         intent=intent,
                         modifiers=mods,
                     )
+                    trace.observe(plan, manifest, res)
                     history.append(f"Step {step}: click_element(#{eid}, {intent!r}) -> {res.get('outcome', res.get('ok'))}")
                     continue
 
@@ -313,6 +329,7 @@ class AutonomousExecutor:
                             target_label=f"#{eid}",
                             outcome="OK" if res.get("ok") else "ERROR",
                         )
+                    trace.observe(plan, manifest, res)
                     history.append(f"Step {step}: type_into_element(#{eid}, {txt[:20]!r}) -> ok={res.get('ok')}")
                     continue
 
@@ -329,6 +346,7 @@ class AutonomousExecutor:
                     keys = plan.get("keys") or []
                     await self._set_ticker(last_app.title(), "+".join(str(k) for k in keys))
                     res = await self.agent.tool_hotkey(keys=keys)
+                    trace.observe(plan, manifest, res)
                     history.append(f"Step {step}: hotkey({keys}) -> ok={res.get('ok')}")
                     continue
 
@@ -343,6 +361,7 @@ class AutonomousExecutor:
                             continue
                     await self._set_ticker(last_app.title(), f'Typing "{txt[:24]}"')
                     res = await self.agent.tool_type_text(text=txt, press_enter=ent)
+                    trace.observe(plan, manifest, res)
                     history.append(f"Step {step}: type_text({txt[:20]!r}) -> ok={res.get('ok')}")
                     continue
 

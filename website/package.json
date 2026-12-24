@@ -1,7 +1,7 @@
 {
   "name": "airfall-launch-site",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,8 +9,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "gsap": "^3.12.7",
-    "lenis": "^1.1.18"
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "@fontsource/instrument-serif": "^5.3.1",
+    "gsap": "^3.12.7"
   },
   "devDependencies": {
     "typescript": "^5.7.3",

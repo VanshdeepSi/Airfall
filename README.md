@@ -1,138 +1,86 @@
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/airfall-banner-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./assets/airfall-banner-light.svg" />
-    <img alt="Airfall — Free, Open-Source Skydive Alternative for Windows 10 & 11" src="./assets/airfall-banner-dark.svg" width="100%" />
-  </picture>
+# Airfall 2.0 for Windows
 
-  <br /><br />
+[![Airfall. Point. Speak. Done.](./docs/og-image.png)](https://vanshdeepsi.github.io/Airfall/)
 
-  <a href="https://github.com/VanshdeepSi/Airfall/releases"><img src="https://img.shields.io/badge/Windows-10%20%26%2011%20x64-0A0B0E?style=flat-square&logo=windows&logoColor=F7F6F2" alt="Windows 10 & 11" /></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-0A0B0E?style=flat-square" alt="MIT License" /></a>
-  <a href="#bring-your-own-key-byok"><img src="https://img.shields.io/badge/BYOK-Gemini%20%7C%20OpenAI%20%7C%20Claude%20%7C%20OpenRouter%20%7C%20Ollama-0A0B0E?style=flat-square" alt="Multi-Provider BYOK" /></a>
-  <a href="https://vanshdeepsi.github.io/Airfall/"><img src="https://img.shields.io/badge/Launch%20Site-vanshdeepsi.github.io%2FAirfall-0A0B0E?style=flat-square" alt="Airfall Website" /></a>
+[Download v2.0.0](https://github.com/VanshdeepSi/Airfall/releases/tag/v2.0.0) · [Try interactive previews](https://vanshdeepsi.github.io/Airfall/) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
 
-  <h3>Speak to Windows. Watch it move.</h3>
-  <p>
-    The fast, free, open-source alternative to <strong>Skydive</strong> built natively for Windows 10 &amp; 11.<br />
-    Real-time voice &amp; vision desktop control, live 60fps click-through overlays, Hindi &amp; English speech, self-learning local memory, and Bring-Your-Own-Key freedom.
-  </p>
+Airfall is a voice and screen assistant for Windows 10 and 11 x64. Type a task in the floating capsule or talk to it while you work. Start in **Guide** to see the next target, then choose **Drive** when you want Airfall to take action.
 
-  <p>
-    <a href="https://github.com/VanshdeepSi/Airfall/releases"><strong>Download Windows Installer (.exe)</strong></a>
-    &nbsp;&middot;&nbsp;
-    <a href="https://vanshdeepsi.github.io/Airfall/"><strong>Explore Interactive Site</strong></a>
-    &nbsp;&middot;&nbsp;
-    <a href="#60-second-setup"><strong>60-Second Setup</strong></a>
-  </p>
-</div>
+## Install and connect
 
----
+1. Download the Windows installer from [Releases](https://github.com/VanshdeepSi/Airfall/releases/latest), or extract the complete portable ZIP to a writable folder. Keep the bundled runtime alongside `Airfall.exe`. The executable alone needs an existing runtime.
+2. Compare the download with `SHA256SUMS.txt` using `Get-FileHash -Algorithm SHA256 <download>`. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if Windows lacks it.
+3. Open **Voice & Models**. Verify your own Gemini, OpenAI, Anthropic or OpenRouter key, or connect a local Ollama endpoint. Choose a vision-capable model for screen tasks. Providers determine availability and pricing.
+4. Select your microphone and press **Ctrl + Shift + K** for Live Voice. Gemini uses `gemini-4-live`. The local voice bridge uses Windows speech recognition for compatible providers. Install the language packs you need for recognition and OCR.
+5. Try “Walk me through exporting this report” in Guide. **Stop** or **Esc twice** cancels active work and clears overlays. Exit through **Close Airfall** in the system tray.
 
-## Why Airfall?
+## What you can do
 
-Most desktop voice agents either lock you into a monthly subscription, depend on proprietary cloud relays, or treat Windows DPI scaling and background window focus as an afterthought. **Airfall** gives Windows power users, developers, and creators a native desktop instrument they fully own:
+| Tool | Try it | How it works |
+| --- | --- | --- |
+| Point, Lasso & Speak | Circle a date, then point to a calendar and say “Put this here.” | Press **Alt + Space** or **Lasso** for each gesture. A is the source and B the destination. The next grounded turn receives the physical selection, image, OCR, intersecting controls and pointer. |
+| Compiled skills | In **Memory**, choose **Teach**, demonstrate a routine and save it. Run it again by name in Drive. | Supported demonstrations and verified multi-step plans compile into validated local steps. The **Compiled · 0 tokens** badge identifies local replay. A missing selector can ask a vision model for one replacement, then save a successful repair. |
+| Rewind | Say “Undo last task” or “Rewind 2 steps”, or use the scrubber in **Transcript**. | Drive journals supported changes and restores them in reverse order. Review the transcript for restored items or conflicts. |
+| X-Ray | Say “Turn on X-Ray translate to English” or use **X-Ray** in Transcript. | Windows OCR reads the active window. A model translates uncached text. Guide trails advance as you click the highlighted controls. Switching windows or pressing Stop ends the overlay. |
+| Ghost Worker | In Drive, say “In the background, select the Summary tab in Excel.” | Name an open window. Ghost targets its accessible controls and shows progress in a draggable corner preview. A foreground-only step pauses. Allow returns to Drive for your next instruction. |
 
-- **Native Windows 10 & 11 Shell:** Crisp top-center 46px floating command capsule, Per-Monitor DPI-aware UI element grounding (`100%`–`200%` scaling), reliable window focusing, and hardware-accelerated click-through overlays excluded from screen capture.
-- **Four Purpose-Built Modes (`Drive` &middot; `Guide` &middot; `Watch` &middot; `Dry`):**
-  - **Drive:** Full autonomous multi-step execution—opens apps, navigates browsers and documents, multi-selects items (`Ctrl+Click` / `Shift+Click`), opens context menus, and scrolls smoothly to named sections.
-  - **Guide:** Strict read-only visual coach—renders crisp click-through brackets and labels to show you *where* to click without ever moving your mouse or keyboard.
-  - **Watch:** Ambient screen-aware voice and visual observer with real-time on-screen tracking (`60fps` face/head follow, live hand finger counter, region change watch).
-  - **Dry:** Plans and prints every step in the transcript without sending OS input.
-- **Switchable Voices & Multilingual Speech:** Native live voices (`Puck`, `Kore`, `Fenrir`, `Aoede`, `Zephyr`, `Charon`, `Leda`, `Orus`) hot-swappable without restarting, fluent English, Hindi (`हिन्दी`), and Hinglish code-switching, plus automatic spoken playback on typed commands.
-- **Taskbar Minimize & Tray Lifecycle:** Minimize cleanly to the Windows taskbar while keeping voice, timers, and background overlays responsive; exit anytime by right-clicking the Airfall system tray icon (`Close Airfall`).
-- **Self-Learning Local Memory:** Blocks failed targets within the current session so errors never repeat, and saves verified app workflows cleanly in local storage under `%APPDATA%\Airfall`.
-- **Instant Kill Switch (`Esc × 2`):** Global low-level double-Escape hook or one-click `Stop` button halts active actions, voice streaming, held modifier keys, and overlays in milliseconds.
+### Controls and overlays
 
----
+| Control | Action |
+| --- | --- |
+| Alt + K | Show or hide the capsule |
+| Ctrl + D | Cycle Drive, Guide, Watch and Dry |
+| Ctrl + Shift + K | Toggle Live Voice |
+| Alt + Space | Arm a pen stroke or point. Release the mouse to restore click-through |
+| Esc twice or Stop | Interrupt the current task, voice, drawing and background jobs |
 
-## Bring Your Own Key (BYOK)
+**Watch** follows changes on screen. **Dry** previews a plan without desktop input. For a timed drawing, ask “Draw a hollow circle here for 30 seconds.” Try “Fill the box in translucent green and keep it until I clear it.” Use **Clear Overlays** to remove annotations. Set `AIRFALL_LASSO_HOTKEY` to `alt+shift+space` or `off` if Alt + Space conflicts with another tool. Set `AIRFALL_LASSO_MODE=hold` for hold activation. Restart Airfall after changing either setting.
 
-Paste **any** supported API key once—Airfall detects the provider automatically, stores keys encrypted per Windows user account via Windows DPAPI, and lets you switch providers live with zero restarts:
+### Replay, cost and privacy
 
-| Provider | Key Prefix | Vision &amp; Action Models | Voice Mode | Cost |
-| :--- | :--- | :--- | :--- | :--- |
-| **Google Gemini** *(Recommended)* | `AIza...` | `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon` | Native Realtime (`gemini-4-live`) | Free Tier &amp; Paid |
-| **OpenAI** | `sk-...` / `sk-proj-...` | `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6-luna` | Native Realtime (`gpt-realtime-2.1`) | Pay-as-you-go |
-| **Anthropic Claude** | `sk-ant-...` | `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` | Local Voice Bridge (WinRT Speech + SAPI) | Pay-as-you-go |
-| **OpenRouter** | `sk-or-...` | `openrouter/free` + any custom model ID | Local Voice Bridge (WinRT Speech + SAPI) | **$0 Free Router** |
-| **Local Ollama / LM Studio** | None required | Auto-discovers installed models at `localhost:11434/v1` | Local Voice Bridge (100% Offline) | **$0 Offline** |
+- Typed commands that match a compiled skill can replay without any model calls. A trigger like `Write {{value}}` can bind text to a step. Live speech, planning, translation and selector repairs can incur provider charges. Ambiguous triggers do not auto-run.
+- Airfall imports and exports `.airfall` source steps. Review them before importing or sharing. Steps can include recorded text and defaults. Avoid demonstrations involving credentials.
+- The Mistake Firewall checks saved rules before supported actions. Guide and Dry are useful for reviewing unfamiliar workflows. Background apps vary in UI Automation support. Ghost can use Invoke, Value, Selection, Toggle and Scroll, native edit controls and a PowerPoint slide bridge. Dropping a file in Drive can place its path in a single empty edit field. It does not guarantee an attachment or upload.
+- Keys use per-user Windows protection. Local memory and cached translations live in `%APPDATA%\Airfall\memory.db`. Cloud providers may receive audio, screenshots, selected regions or window text. Review **Privacy** and exclude sensitive apps before starting. For local processing, use a compatible local provider and local speech recognition.
 
----
+### What Rewind can restore
 
-## 60-Second Setup
+Up to 20 checkpoints are kept in `%APPDATA%\Airfall\rewind\` with Windows DPAPI protection. Airfall records window placements, clipboard text and supported edits. For an app edit, bring the original window forward first. Apps decide how edits are grouped in their undo stack. Avoid making unrelated edits before rewinding.
 
-1. **Install Airfall:** Download `Airfall-Setup-x64.exe` (or the portable `Airfall-windows-x64.zip`) from the [Releases](https://github.com/VanshdeepSi/Airfall/releases) page and launch `Airfall.exe`.
-2. **Add a Free Key (No Subscription):** Open `Drawer` &rarr; `Voice & Models`, paste a free key from [Google AI Studio](https://aistudio.google.com/apikey) (`AIza...`), [OpenRouter](https://openrouter.ai/keys) (`sk-or-...`), or select **Local Ollama**, then click **Save & Connect**.
-3. **Speak or Type:** Click `Mic` (or press `Ctrl + Shift + K`) to speak naturally in English, Hindi, or Hinglish—or type a task directly into the command bar.
+Explicit file commands require confirmation and quoted absolute paths. Examples use placeholders for your files.
 
----
+```text
+rename file "<original path>" to "<new path>"
+move file "<source path>" to "<destination path>"
+create file "<new path>" with "Meeting notes"
+overwrite file "<existing path>" with "Revised meeting notes"
+delete file "<existing path>"
+```
 
-## Keyboard & Tray Controls
+Files must be individual local files under 25 MiB. Rewind checks scoped paths and file contents and stops on conflicting changes. It cannot reverse purchases, messages, remote changes or arbitrary work done inside another application.
 
-| Shortcut / Control | Action |
-| :--- | :--- |
-| `Ctrl + Shift + K` | Toggle the floating Airfall command capsule / focus input |
-| `Esc` &times; `2` (Global) | Emergency kill switch—halts actions, voice, held keys, and overlays immediately |
-| `Drive` / `Guide` / `Watch` / `Dry` | Switch operating mode at any time without locking buttons |
-| Minimize (`—`) | Collapse to the Windows taskbar while keeping voice &amp; background tasks active |
-| Tray Icon &rarr; `Close Airfall` | Cleanly shut down Airfall and its local worker |
+## Build and verify
 
----
-
-## Build From Source (Windows 10 / 11)
-
-### Prerequisites
-- Windows 10 (1903+) or Windows 11 (x64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11)
-- [Rust toolchain](https://rustup.rs/) (`stable`) with Visual Studio C++ Build Tools
-- Python `3.12+` (or `uv`)
-
-### Local Development & Build
+Use a Windows x64 machine with Visual Studio C++ Build Tools, the Windows SDK, Rust stable MSVC, Python 3.12 and Node.js. From the checkout root in PowerShell, populate the Cargo cache before running the offline gate.
 
 ```powershell
-git clone https://github.com/VanshdeepSi/Airfall.git
-cd Airfall
-
-# 1. Create virtual environment and install dependencies
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
-
-# 2. Run Python and Rust verification suites
+python -m pip install -e ".[dev,voice]"
+Push-Location clients
+cargo fetch --locked
+cargo test --workspace --locked --offline
+cargo build --release --locked --offline -p freefall-windows-app -p freefall-windows
+Pop-Location
 pytest -q
-cargo test --manifest-path clients/Cargo.toml --locked --offline -p freefall-windows-app -p freefall-windows
-
-# 3. Stage the standalone Windows desktop bundle (outputs to dist\Airfall by default)
-powershell -ExecutionPolicy Bypass -File .\scripts\deploy-airfall.ps1 -Launch
+Push-Location website
+npm ci
+npm run build
+Pop-Location
 ```
 
-To build the redistributable Windows installer (`Airfall-Setup-<version>-x64.exe`) and portable ZIP using Inno Setup 6:
+The WebView2 capsule lives in `clients/windows-app/src/ui.html`. The Win32, UI Automation and Direct2D modules live under `clients/windows/src/win/`. The Python WebSocket brain, Live tools and SQLite store live under `src/freefall/`. The website builds from `website/` into `docs/`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Version "1.0.0"
-```
+Use `scripts/package-release.ps1` with `-PythonDir` pointing to a complete standalone Python distribution with the project and voice dependencies installed. For an installer, use Inno Setup 6 and `scripts/build-installer.ps1 -Version 2.0.0 -PythonDir <runtime>`. Test the staged app with `Airfall.exe --self-test`.
 
----
-
-## Privacy, Security & Architecture
-
-- **Credentials Encrypted at Rest:** API keys are stored encrypted per local Windows user using Windows DPAPI under `%APPDATA%\Airfall`—never plaintext in repository files and never shared with third-party servers.
-- **Capture-Excluded Overlays:** Screen overlays are hidden from standard capture buffers so screenshots and recordings stay clean.
-- **Window Blackout Privacy List:** Sensitive password managers or private apps can be added to the local privacy exclusion list so screen reading skips them automatically.
-- **No Unattended Telemetry:** Airfall collects zero usage analytics or crash telemetry; all screen frames and voice streams travel solely between your PC and the AI provider you configured (or stay 100% on-device with Ollama).
-
-See [SECURITY.md](./SECURITY.md) for responsible vulnerability reporting.
-
----
-
-## Author & Credits
-
-Built by **Vanshdeep Singh** — [Portfolio](https://portfolio.vanshdeepsb.workers.dev/) &middot; [GitHub @VanshdeepSi](https://github.com/VanshdeepSi)
-
----
-
-## Contributing & License
-
-Pull requests, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) and our [Code of Conduct](./CODE_OF_CONDUCT.md) before opening a PR.
-
-Licensed under the [MIT License](./LICENSE). See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) and [NOTICE](./NOTICE) for upstream open-source attributions.
+See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md).

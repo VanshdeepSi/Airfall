@@ -1,488 +1,87 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Airfall — Free, Open-Source Skydive Alternative for Windows 10 &amp; 11</title>
-  <meta name="description" content="Airfall is a free, open-source alternative to Skydive built natively for Windows 10 &amp; 11. Talk in English, Hindi, or Hinglish for instant PowerPoint/PDF jumps, click-through overlays, teachable .airfall skills, and a code-level mistake firewall." />
-  <meta name="keywords" content="Airfall, Skydive alternative, free Skydive, open source Skydive, Skydive for Windows, Windows voice control, AI desktop assistant Windows, BYOK computer use" />
-  <link rel="canonical" href="https://vanshdeepsi.github.io/Airfall/" />
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-
-  <!-- Open Graph & Twitter Card -->
-  <meta property="og:title" content="Airfall — Free, Open-Source Skydive Alternative for Windows 10 &amp; 11" />
-  <meta property="og:description" content="Just say it. Windows handles the rest. Native voice, screen guidance, and BYOK model choice for Windows 10 &amp; 11." />
-  <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://vanshdeepsi.github.io/Airfall/" />
-  <meta property="og:image" content="https://vanshdeepsi.github.io/Airfall/og-image.png" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Airfall — Free, Open-Source Skydive Alternative for Windows" />
-  <meta name="twitter:description" content="Just say it. Windows handles the rest. Free, open-source Windows 10 &amp; 11 voice and vision desktop agent." />
-  <meta name="twitter:image" content="https://vanshdeepsi.github.io/Airfall/og-image.png" />
-
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-
-  <!-- Structured Data: SoftwareApplication + FAQPage -->
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "SoftwareApplication",
-        "name": "Airfall",
-        "operatingSystem": "Windows 10, Windows 11",
-        "applicationCategory": "UtilitiesApplication",
-        "license": "https://opensource.org/licenses/MIT",
-        "url": "https://github.com/VanshdeepSi/Airfall",
-        "downloadUrl": "https://github.com/VanshdeepSi/Airfall/releases/latest",
-        "author": {
-          "@type": "Person",
-          "name": "Vanshdeep Singh",
-          "url": "https://portfolio.vanshdeepsb.workers.dev/"
-        },
-        "description": "Free, open-source Skydive alternative built natively for Windows 10 & 11. Click, scroll, multi-select, and guide on screen with English, Hindi, or Hinglish voice and your own API key.",
-        "featureList": [
-          "Free and open-source Skydive alternative built for Windows 10 & 11",
-          "Reads native Windows UI controls accurately across 100% to 200% scaling",
-          "Jumps straight to exact pages, slides, or sections in documents, decks, and browsers",
-          "Pane-aware scrolling with local OCR and automatic stuck-scroll recovery",
-          "Click-through overlays and read-only Guide mode",
-          "English, Hindi, and Hinglish speech with switchable natural voices",
-          "Teach-by-demonstration skills that replay even after moving or resizing windows",
-          "Code-level Mistake Firewall persisted locally in SQLite before execution",
-          "Supports Gemini, OpenAI, Claude, OpenRouter ($0 free router), and offline Ollama",
-          "Instant Esc x 2 hardware kill switch"
-        ],
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
-        }
-      },
-      {
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "Is Airfall a free, open-source alternative to Skydive for Windows?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. Airfall is 100% free and MIT open source, built directly for Windows 10 and Windows 11 with no waitlist, no monthly fee, and full voice and screen control."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Do I need a paid subscription or credit card to start?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No. You can paste a free Google AI Studio key, use OpenRouter's free router, or connect local Ollama on your PC completely offline for $0."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Which AI models and API keys work with Airfall?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Airfall supports Google Gemini (including native Gemini Live voice), OpenAI (GPT-6 and Realtime Voice), Anthropic Claude, OpenRouter, and local Ollama servers."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does Airfall upload my screen or API keys to third-party servers?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Never. API keys stay encrypted per Windows user on your machine, corrections stay local on your PC, and traffic goes straight to the AI provider you choose—or stays offline with Ollama."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Can Airfall understand Hindi, Hinglish, and English voice commands?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. Speak naturally in English, Hindi, or mixed Hinglish. Airfall matches what is actually visible on your screen before clicking or typing."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Can I teach Airfall custom workflows or jump directly to slides and pages?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. Tell Airfall \"watch how I do this\", click through a task once, and it saves a UI-anchored .airfall skill that still works even when you move or resize windows. Airfall also jumps straight to exact pages, slides, or sections in documents, decks, and browsers instead of blindly scrolling."
-            }
-          }
-        ]
-      }
-    ]
-  }
-  </script>
-  <script type="module" crossorigin src="./assets/index-BTWD8QFN.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BpCA0MMX.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#091416">
+  <title>Airfall for Windows · Point, speak, and get it done</title>
+  <meta name="description" content="Control Windows by voice. Circle what you mean, replay local skills, rewind changes, translate a window or run a task in the background.">
+  <link rel="canonical" href="https://vanshdeepsi.github.io/Airfall/">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <meta property="og:title" content="Airfall 2.0 for Windows">
+  <meta property="og:description" content="Point at your screen. Tell Airfall what to do.">
+  <meta property="og:image" content="https://vanshdeepsi.github.io/Airfall/og-image.png">
+  <meta property="og:url" content="https://vanshdeepsi.github.io/Airfall/">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="module" crossorigin src="./assets/index-B3SNo8aV.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-wVdNay_o.css">
 </head>
 <body>
-  <!-- Full-Width 56px Frosted Sticky Header (Zero Overlapping Text) -->
-  <header class="sticky-nav" id="sticky-nav">
-    <div class="container nav-inner">
-      <a href="#hero" class="brand" aria-label="Airfall home">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-          <polygon points="28,8 36,8 28.5,20 16,40" fill="currentColor"/>
-          <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
-          <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
-          <polygon points="16,40 19.2,56 10,56" fill="currentColor"/>
-          <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
-          <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="currentColor"/>
-          <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="currentColor"/>
-        </svg>
-        <span>Airfall</span>
-      </a>
-
-      <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#how-it-works">How it works</a>
-        <a href="#sandbox">Try modes</a>
-        <a href="#models">Models</a>
-        <a href="#free-key">Free Key</a>
-        <a data-creator="repoUrl" href="https://github.com/VanshdeepSi/Airfall" target="_blank" rel="noopener noreferrer">GitHub</a>
-      </nav>
-
-      <a class="nav-cta magnetic-btn" data-creator="latestReleaseUrl" href="https://github.com/VanshdeepSi/Airfall/releases/latest">
-        Download .exe
-      </a>
+<a href="#features" class="skip">Skip to features</a>
+<header>
+  <div class="wrap nav">
+    <a href="#home" class="brand"><img alt="" src="./assets/airfall-logo.svg" width="34" height="34">Airfall</a>
+    <nav aria-label="Explore"><a href="#features">Features</a><a href="#sandbox">Playground</a><a href="#voice-studio">Voices</a><a href="#faq">FAQ</a></nav>
+    <div class="nav-actions"><a href="REPO" class="github">GitHub ↗</a><a class="button small" href="#download">Get Airfall ↓</a></div>
+  </div>
+  <div id="progress"></div>
+</header>
+<main>
+  <section id="home">
+    <div class="sky" aria-hidden="true"><canvas id="silk"></canvas></div>
+    <div class="intro">
+      <a class="release" href="REPO/releases/tag/v2.0.0"><i></i>Airfall 2.0 <span></span> What's new ↗</a>
+      <h1>Point. Speak. <em>Done.</em></h1>
+      <p>Give your Windows desktop a voice. Circle what you mean,<br class="wide"> tell Airfall what to do, and keep working.</p>
+      <div class="actions">
+        <a class="button primary" href="REPO/releases/latest"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M0 0h9v9H0zm11 0h9v9h-9zM0 11h9v9H0zm11 0h9v9h-9z"/></svg>Download for Windows</a>
+        <a class="button secondary" href="#features"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M3 1l11 7-11 7z"/></svg>Try the demo</a>
+      </div>
+      <small>Windows 10 &amp; 11 &nbsp; / &nbsp; x64 &nbsp; / &nbsp; Open source</small>
     </div>
-  </header>
-
-  <!-- Frameless Right-Edge Magnetic Hairline Scroller (Desktop) -->
-  <aside class="crown-scroller" id="crown-scroller" aria-label="Section hairline navigator">
-    <div class="crown-tooltip" id="crown-tooltip">Live Demo</div>
-    <div class="crown-rail" id="crown-rail" role="slider" aria-label="Page scroll scrubber" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
-      <div class="crown-ticks" id="crown-ticks"></div>
-      <div class="crown-active-dot" id="crown-active-dot"></div>
-      <div class="crown-hotspots">
-        <button type="button" data-jump="hero" data-label="Live Demo"></button>
-        <button type="button" data-jump="how-it-works" data-label="How It Sees"></button>
-        <button type="button" data-jump="sandbox" data-label="Try Modes"></button>
-        <button type="button" data-jump="voice-studio" data-label="Voices"></button>
-        <button type="button" data-jump="models" data-label="Models"></button>
-        <button type="button" data-jump="free-key" data-label="Free Key"></button>
-        <button type="button" data-jump="download" data-label="Download"></button>
+    <div class="illustration" aria-label="Airfall preview. Move the review date from a note to your calendar.">
+      <div class="piece note"><div class="piece-title"><b>A</b> Project notes</div><strong>Design review</strong><div class="circled">Friday at 10:30 am
+        <svg viewBox="0 0 194 52" aria-hidden="true"><path pathLength="1" d="M147 9C84 -3 1 10 4 30S185 58 190 25C193 7 143 3 126 5"/></svg>
+      </div></div>
+      <svg class="trajectory" viewBox="0 0 820 186" preserveAspectRatio="none" aria-hidden="true"><path d="M168 122C275 202 525 6 669 86" stroke-dasharray="4 6"/><path d="m659 73 11 14-17 2"/></svg>
+      <div class="piece event"><div class="piece-title"><b>B</b>Calendar <span>FRI</span></div><div class="meeting"><strong>Design review</strong>10:30 – 11:00 am</div></div>
+      <button id="command" aria-label="Replay the Airfall preview">
+        <img alt="" src="./assets/airfall-logo.svg" width="26" height="26">
+        <span class="waves" aria-hidden="true"></span><span>“Put this on my calendar.”</span>
+        <span class="mode-pill">Drive</span><span class="mic"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="2" width="6" height="10" rx="3"/><path d="M4 9a6 6 0 0 0 12 0M10 15v3"/></svg></span>
+      </button>
+    </div>
+    <a class="scroll-hint" href="#features"><span>↓</span> Explore Airfall</a>
+  </section>
+  <section id="features" class="block">
+    <div class="wrap">
+      <div class="section-head reveal"><div><div class="kicker">01 &nbsp; / &nbsp; New in 2.0</div>
+      <h2>One small bar.<br><em>Five new moves.</em></h2></div>
+      <p>Try each example below. These are interactive previews, so your files and desktop stay untouched.</p></div>
+      <div class="showcase reveal">
+        <div class="choices" aria-label="Feature previews">
+          <button data-demo="0" aria-pressed="true">Point, Lasso &amp; Speak<span>Draw around a source, then point to a destination. Airfall uses the image, text and controls to understand “this” and “here”.</span></button>
+          <button data-demo="1" aria-pressed="false">Compiled skills<span>Teach a routine once. Matching steps replay locally with zero model calls. A broken selector can request a one-step repair.</span></button>
+          <button data-demo="2" aria-pressed="false">Rewind<span>Undo the last task or step back through recorded edits, clipboard text, window positions and supported file changes.</span></button>
+          <button data-demo="3" aria-pressed="false">X-Ray<span>Translate visible text right where it sits. In Guide, click each highlighted control to reveal the next step.</span></button>
+          <button data-demo="4" aria-pressed="false">Ghost Worker<span>Send a task to a supported background window. Follow progress in a small preview and stop it whenever you like.</span></button>
+        </div>
+        <div class="stage">
+          <div class="stage-top"><span>Interactive preview</span><span id="demo-number">01 / 05</span></div>
+          <div class="demo-window"><div class="demo-head"><img alt="" src="./assets/airfall-logo.svg" width="19" height="19"><span id="demo-title"></span><span>─　□　×</span></div>
+            <div id="example" aria-live="polite"></div>
+          </div>
+          <div class="stage-bottom"><button class="button small" id="run-demo">Run example</button><button class="reset" id="reset-demo" aria-label="Reset preview">↺ Reset</button></div>
+        </div>
       </div>
     </div>
-  </aside>
-
-  <main>
-    <!-- ICONIC 100svh EDITORIAL HERO (NO FEATURE TABS) -->
-    <section class="hero-section" id="hero">
-      <div class="window-light-backdrop" aria-hidden="true">
-        <div class="window-light-slats"></div>
-        <div class="paper-grain"></div>
-      </div>
-
-      <!-- Interactive Precision Smart-Guides Layer -->
-      <div class="smart-guides" aria-hidden="true">
-        <div class="sg-line sg-h" id="sg-line-h"></div>
-        <div class="sg-line sg-v" id="sg-line-v"></div>
-        <div class="sg-snap-box" id="sg-snap-box"></div>
-        <span class="sg-label" id="sg-coord">x 0 &middot; y 0</span>
-        <span class="sg-label sg-dist" id="sg-dist"></span>
-      </div>
-
-      <!-- Autonomous Origami-A Cursor Accent -->
-      <svg class="hero-auto-trail" id="hero-auto-trail" viewBox="0 0 1440 900" fill="none" aria-hidden="true">
-        <path id="hero-auto-trail-path" d="" stroke="rgba(15, 16, 19, 0.28)" stroke-width="1.35" stroke-linecap="round"/>
-      </svg>
-      <div class="hero-auto-cursor" id="hero-auto-cursor" aria-hidden="true">
-        <svg viewBox="0 0 22 24" fill="none">
-          <path d="M3 2L18 11L11.2 12.6L8.2 20L3 2Z" fill="#0F1013" stroke="#F6F6F2" stroke-width="1.3" stroke-linejoin="round"/>
-          <path d="M3 2L11.2 12.6L8.2 20L3 2Z" fill="#52555E"/>
-        </svg>
-      </div>
-
-      <div class="container hero-container">
-        <div class="hero-head">
-          <div class="top-meta-strip">
-            <span>Open-source Skydive alternative for Windows 10 &amp; 11 &middot; MIT &middot;</span>
-            <a data-creator="portfolioUrl" href="https://portfolio.vanshdeepsb.workers.dev/" target="_blank" rel="noopener noreferrer">
-              Made by Vanshdeep Singh &nearr;
-            </a>
-          </div>
-
-          <h1 class="hero-h1">
-            <span class="h1-line"><span class="h1-line-inner">Just say it.</span></span>
-            <span class="h1-line"><span class="h1-line-inner">Windows handles the rest.</span></span>
-          </h1>
-
-          <p class="hero-lead">
-            Speak naturally in English, Hindi, or Hinglish. Airfall sees your screen, moves with pixel precision, and gets things done&mdash;free and open source.
-          </p>
-
-          <div class="hero-ctas">
-            <a class="btn-solid magnetic-btn btn-bracketed" id="hero-dl-cta" data-creator="latestReleaseUrl" href="https://github.com/VanshdeepSi/Airfall/releases/latest">
-              <span class="cb tl" aria-hidden="true"></span>
-              <span class="cb tr" aria-hidden="true"></span>
-              <span class="cb bl" aria-hidden="true"></span>
-              <span class="cb br" aria-hidden="true"></span>
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M8 2.5V10.5M8 10.5L4.75 7.25M8 10.5L11.25 7.25M3 13.5H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              Download Airfall (.exe)
-            </a>
-            <a class="btn-outline magnetic-btn" data-creator="repoUrl" href="https://github.com/VanshdeepSi/Airfall" target="_blank" rel="noopener noreferrer">
-              Star on GitHub
-            </a>
-            <a class="hero-link-quiet" href="#free-key">Get a free key in 60s &darr;</a>
-          </div>
-        </div>
-
-        <!-- Sculptural Floating 3D Airfall Command Capsule -->
-        <div class="hero-capsule-stage" id="hero-capsule-stage">
-          <div class="hero-3d-capsule" id="hero-3d-capsule" role="button" tabindex="0" aria-label="Cycle spoken Airfall phrase">
-            <span class="hero-capsule-ripple" id="hero-capsule-ripple" aria-hidden="true"></span>
-            <div class="hc-left">
-              <svg class="hc-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                <polygon points="28,8 36,8 28.5,20 16,40" fill="currentColor"/>
-                <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
-                <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
-                <polygon points="16,40 19.2,56 10,56" fill="currentColor"/>
-                <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
-                <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="currentColor"/>
-                <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="currentColor"/>
-              </svg>
-              <canvas class="hc-wave" id="hero-capsule-wave" aria-hidden="true"></canvas>
-            </div>
-
-            <div class="hc-phrase-wrap">
-              <span class="hc-phrase" id="hero-capsule-phrase">Arrange my browser and notes side by side</span>
-            </div>
-
-            <div class="hc-right">
-              <span class="hc-status"><i aria-hidden="true"></i>Listening</span>
-              <span class="hc-hotkey"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>K</kbd></span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SECTION 2: INTERACTIVE DESKTOP SHOWCASE ("SEE IT WORK") -->
-    <section class="studio-section showcase-section" id="see-it-work">
-      <div class="container">
-        <div class="sec-head showcase-head">
-          <span class="sec-kicker">SEE IT WORK</span>
-          <h2>Everyday tasks, handled on screen.</h2>
-          <p class="sec-sub">Pick a scenario below &mdash; or type your own command directly inside the Airfall bar.</p>
-        </div>
-
-        <!-- Centerpiece: Floating Windows 11 Desktop Stage -->
-        <div class="win-monitor" id="win-monitor">
-          <div class="monitor-wallpaper" data-depth="wallpaper"></div>
-
-          <!-- Airfall Floating Capsule (Interactive Typable Prompt + Phase + Modes + Equalizer) -->
-          <form class="airfall-capsule listening" id="hero-command-form" data-depth="capsule">
-            <div class="cap-left">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                <polygon points="28,8 36,8 28.5,20 16,40" fill="currentColor"/>
-                <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
-                <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
-                <polygon points="16,40 19.2,56 10,56" fill="currentColor"/>
-                <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
-                <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="currentColor"/>
-                <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="currentColor"/>
-              </svg>
-              <div class="cap-eq live" id="hero-eq" aria-hidden="true">
-                <span></span><span></span><span></span><span></span><span></span>
-              </div>
-            </div>
-
-            <div class="cap-input-wrap">
-              <input
-                type="text"
-                class="cap-input"
-                id="hero-prompt-input"
-                aria-label="Try typing an Airfall command"
-                value="Arrange my browser and notes side by side"
-                placeholder="Type a command and press Enter..."
-              />
-              <span class="cap-caret" aria-hidden="true"></span>
-            </div>
-
-            <span class="cap-phase" id="hero-phase-pill">Listening</span>
-
-            <button class="cap-run-btn" type="submit">Run</button>
-
-            <div class="cap-mode-group" id="hero-modes" aria-hidden="true">
-              <span data-m="drive" class="active">Drive</span>
-              <span data-m="guide">Guide</span>
-              <span data-m="watch">Watch</span>
-              <span data-m="dry">Dry</span>
-            </div>
-
-            <div class="cap-mic-pill on" id="hero-mic"><span class="led"></span>Mic</div>
-          </form>
-
-          <!-- Translucent Frosted Windows 11 App Layer -->
-          <div class="win-workspace" data-depth="windows">
-            <div class="mica-app app-main" id="app-main">
-              <div class="app-titlebar">
-                <div class="app-title-group">
-                  <span class="app-dot" id="app-main-dot"></span>
-                  <div class="app-url" id="app-main-title">Edge &mdash; Weekend Trip &amp; Weather</div>
-                </div>
-                <div class="app-sysbtns"><span>&minus;</span><span>&#9633;</span><span>&times;</span></div>
-              </div>
-              <div class="app-address-row">
-                <div class="address-pill" id="hero-address">weather.local / weekend-forecast</div>
-                <button class="app-btn" id="hero-export-btn" type="button">Export PDF</button>
-              </div>
-              <div class="app-scroll-area" id="hero-list-area"></div>
-            </div>
-
-            <div class="mica-app app-notes" id="app-notes">
-              <div class="app-titlebar">
-                <div class="app-url" id="app-notes-title">Windows Notes</div>
-                <div class="app-sysbtns"><span>&minus;</span><span>&times;</span></div>
-              </div>
-              <div class="notes-body" id="hero-notes-body"></div>
-            </div>
-
-            <!-- Click-Through Overlay Annotations -->
-            <svg class="guide-overlay-svg" id="hero-guide-svg" viewBox="0 0 860 250" fill="none" aria-hidden="true">
-              <rect id="guide-rect" x="0" y="0" width="94" height="30" rx="7" stroke="#22C55E" stroke-width="1.8" stroke-dasharray="6 4"/>
-              <path id="guide-arrow" d="M0 0 L0 0" stroke="#F7F6F2" stroke-width="1.6" stroke-linecap="round"/>
-            </svg>
-            <div class="guide-pill" id="hero-guide-pill">Export PDF</div>
-
-            <div class="hero-status-chip" id="hero-status-chip">Side-by-side &amp; notes updated</div>
-            <div class="hero-ripple" id="hero-ripple" aria-hidden="true">
-              <span class="ring-a"></span>
-              <span class="ring-b"></span>
-            </div>
-
-            <svg class="hero-cursor-trail" id="hero-trail-svg" viewBox="0 0 860 250" fill="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="trailGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stop-color="rgba(34,197,94,0)"/>
-                  <stop offset="55%" stop-color="rgba(247,246,242,0.38)"/>
-                  <stop offset="100%" stop-color="rgba(34,197,94,0.85)"/>
-                </linearGradient>
-              </defs>
-              <path id="hero-trail-path" d="" stroke="url(#trailGrad)" stroke-width="2" stroke-linecap="round"/>
-            </svg>
-            <div class="hero-cursor-wrap" id="hero-cursor" aria-hidden="true">
-              <svg class="hero-cursor-svg" viewBox="0 0 22 24" fill="none">
-                <path d="M3 2L18 11L11.2 12.6L8.2 20L3 2Z" fill="#F7F6F2" stroke="#0B0C0F" stroke-width="1.35" stroke-linejoin="round"/>
-                <path d="M3 2L11.2 12.6L8.2 20L3 2Z" fill="#D1D5DB" fill-opacity="0.55"/>
-              </svg>
-              <span class="hero-cursor-chip" id="hero-cursor-chip">Snap</span>
-            </div>
-          </div>
-
-          <!-- Compact Dark-Glass Scenario Chips Integrated Inside Stage Bottom Dock -->
-          <div class="dock-scenarios" role="tablist" aria-label="Preset commands">
-            <button class="dock-chip active" type="button" role="tab" aria-selected="true" data-scenario="arrange">
-              <span>Arrange &amp; research</span>
-              <span class="dock-bar"></span>
-            </button>
-            <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="guide">
-              <span>Highlight without clicking</span>
-              <span class="dock-bar"></span>
-            </button>
-            <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="teach">
-              <span>Teach once, replay anywhere</span>
-              <span class="dock-bar"></span>
-            </button>
-            <button class="dock-chip" type="button" role="tab" aria-selected="false" data-scenario="hinglish">
-              <span>Speak in Hinglish</span>
-              <span class="dock-bar"></span>
-            </button>
-          </div>
-
-          <!-- Windows 11 Taskbar -->
-          <div class="win-taskbar" aria-hidden="true">
-            <div class="tb-icons">
-              <span class="tb-win"></span>
-              <span class="tb-app active" id="tb-app-1">Browser</span>
-              <span class="tb-app" id="tb-app-2">Files</span>
-              <span class="tb-app" id="tb-app-3">Notes</span>
-            </div>
-            <div class="tb-tray">ENG &middot; 12:15 PM</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SECTION 2: 3D EXPLODED WINDOWS LAYERS -->
-    <section class="exploded-section" id="how-it-works">
-      <div class="container">
-        <div class="sec-head">
-          <span class="sec-kicker">HOW IT SEES WINDOWS</span>
-          <h2>Not guessing blurry pixels.<br />Reading every real Windows control.</h2>
-        </div>
-
-        <div class="exploded-grid">
-          <div class="exploded-stage" id="exploded-stage">
-            <div class="iso-stack" id="iso-stack">
-              <div class="iso-layer layer-bottom" id="iso-layer-1">
-                <span class="layer-chip">Layer 1 &middot; Everyday Windows Apps</span>
-                <div class="iso-app-bar"><span>Browser</span><span>Explorer</span><span>Notes</span></div>
-                <div class="iso-app-rows">
-                  <div></div><div></div><div></div>
-                </div>
-              </div>
-
-              <div class="iso-layer layer-middle" id="iso-layer-2">
-                <span class="layer-chip">Layer 2 &middot; Native Element Map (<span id="iso-dpi-tag">125% DPI</span>)</span>
-                <div class="iso-wireframes">
-                  <span class="wf-box">[1] Search</span>
-                  <span class="wf-box active">[2] Export PDF</span>
-                  <span class="wf-box">[3] Summary.pdf</span>
-                  <span class="wf-box">[4] Save</span>
-                </div>
-              </div>
-
-              <div class="iso-layer layer-top" id="iso-layer-3">
-                <span class="layer-chip">Layer 3 &middot; Click-Through Overlay</span>
-                <div class="iso-overlay-demo">
-                  <span class="iso-bracket">Export PDF</span>
-                  <span class="iso-badge">3</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="exploded-notes">
-            <div class="layer-note active" data-layer-note="1">
-              <strong>Native App Navigation &amp; Adaptive Scrolling</strong>
-              <p>Jumps straight to exact PowerPoint slides, PDF pages, Word headings, Excel cells, or VS Code lines in under 50ms &mdash; and uses pane-aware UIA <code>ScrollPattern</code> + local OCR with automatic stuck-scroll recovery everywhere else.</p>
-            </div>
-            <div class="layer-note" data-layer-note="2">
-              <strong>Works at any laptop display scaling</strong>
-              <p>Airfall inspects Windows UI trees directly so tiny neighboring buttons like Export, Filter, and Save stay aligned 1:1 across 100%, 125%, 150%, and 200% scaling without top-left offset.</p>
-              <div class="dpi-mini-row">
-                <button type="button" data-iso-dpi="100%">100%</button>
-                <button type="button" class="active" data-iso-dpi="125%">125%</button>
-                <button type="button" data-iso-dpi="150%">150%</button>
-                <button type="button" data-iso-dpi="200%">200%</button>
-              </div>
-            </div>
-            <div class="layer-note" data-layer-note="3">
-              <strong>Draws right over your screen without blocking a single click</strong>
-              <p>Click-through brackets, vector arrows, and minimal badges float cleanly on top and stay hidden from screen recordings and screenshots.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SECTION 3: PLAYABLE 4-MODE WINDOWS SANDBOX -->
-    <section class="sandbox-section" id="sandbox">
-      <div class="container">
-        <div class="sec-head">
-          <span class="sec-kicker">TRY AIRFALL IN YOUR BROWSER</span>
-          <h2>Four distinct ways to work with your PC.</h2>
-          <p class="sec-sub">Switch modes below and interact right inside the live workspace.</p>
-        </div>
-
-        <div class="sandbox-shell">
+  </section>
+  <section class="block" id="sandbox">
+    <div class="wrap">
+      <div class="section-head reveal"><div><div class="kicker">02 &nbsp; / &nbsp; Playground</div>
+      <h2>Choose who’s<br><em>in control.</em></h2></div>
+      <p>Let Drive take the actions. Follow along in Guide, track a change with Watch, or preview a plan in Dry.</p></div>
+      <div class="sandbox-shell">
           <div class="sandbox-bar">
             <div class="sb-modes" role="tablist" aria-label="Try Airfall modes">
               <button class="sb-mode active" type="button" data-sb-mode="drive">Drive</button>
@@ -491,13 +90,13 @@
               <button class="sb-mode" type="button" data-sb-mode="dry">Dry</button>
             </div>
             <div class="sb-mode-hint" id="sb-mode-hint">
-              Drive: Click any preset task to watch real multi-select, menus, and window switches.
+              Pick a task to preview what Airfall would do.
             </div>
           </div>
 
           <div class="sandbox-stage" id="sandbox-stage">
             <div class="sb-controls" id="sb-drive-controls">
-              <button class="sb-action" type="button" data-sb-task="rightclick">Right-click &amp; rename</button>
+              <button class="sb-action" type="button" data-sb-task="rightclick">Rename a file</button>
               <button class="sb-action" type="button" data-sb-task="multiselect">Ctrl+Click 3 items</button>
               <button class="sb-action" type="button" data-sb-task="switch">Switch windows</button>
             </div>
@@ -557,27 +156,23 @@
           </div>
         </div>
       </div>
-    </section>
-
-    <!-- SECTION 4: OBSIDIAN CONTRAST BAND — VOICE RIBBONS & SELF-LEARNING -->
-    <section class="voice-band" id="voice-studio">
-      <div class="container">
-        <div class="sec-head dark">
-          <span class="sec-kicker dark">SPEECH &amp; MEMORY</span>
-          <h2>Speak English, Hindi, or Hinglish.<br />And it remembers what you fixed.</h2>
-        </div>
-
-        <div class="voice-grid">
+  </section>
+  <section class="block" id="voice-studio">
+    <div class="wrap">
+      <div class="section-head reveal"><div><div class="kicker">03 &nbsp; / &nbsp; Voice and memory</div>
+      <h2>Sounds like <em>you.</em></h2></div>
+      <p>Hear five voices in English, Hindi and Hinglish. See how Airfall learns a routine or remembers a correction.</p></div>
+      <div class="voice-grid">
           <div class="voice-card">
             <div class="vc-top">
               <div class="vc-left-head">
-                <span>PICK VOICE &amp; LANGUAGE</span>
+                <span>VOICE SAMPLE</span>
                 <button type="button" class="voice-play-btn" id="voice-play-btn" aria-label="Play voice preview">
                   <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <path d="M2.5 6H5.5L9.5 2.75V13.25L5.5 10H2.5V6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
                     <path d="M12 5.2C12.9 6.1 13.4 7.0 13.4 8.0C13.4 9.0 12.9 9.9 12 10.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
                   </svg>
-                  <span id="voice-play-label">Play Preview</span>
+                  <span id="voice-play-label">Play sample</span>
                 </button>
               </div>
               <div class="vc-langs" role="group" aria-label="Language toggle">
@@ -589,7 +184,7 @@
 
             <canvas class="ribbon-canvas" id="ribbon-canvas" aria-label="3-ribbon acoustic wave"></canvas>
 
-            <div class="vc-voices" role="group" aria-label="Voice timbre chips">
+            <div class="vc-voices" role="group" aria-label="Voice">
               <button type="button" data-vname="puck">Puck &middot; Crisp</button>
               <button type="button" class="active" data-vname="kore">Kore &middot; Warm</button>
               <button type="button" data-vname="fenrir">Fenrir &middot; Deep</button>
@@ -623,10 +218,10 @@
                 </svg>
                 <div class="lt-item">
                   <button type="button" class="lt-btn" id="ld-right">Export</button>
-                  <span class="lt-badge good" id="ld-badge-good">Locked for next time</span>
+                  <span class="lt-badge good" id="ld-badge-good">Rule saved</span>
                 </div>
               </div>
-              <div class="lt-caption" id="ld-status">Code-Level Mistake Firewall blocks rejected clicks in local SQLite before execution.</div>
+              <div class="lt-caption" id="ld-status">The Mistake Firewall checks saved rules before a click.</div>
             </div>
 
             <div class="learn-steps" id="learn-steps">
@@ -641,16 +236,16 @@
               <div class="learn-step" id="lstep-2">
                 <span class="step-num">2</span>
                 <div>
-                  <strong id="lstep-2-title">Rule saves deterministically in local SQLite.</strong>
-                  <span id="lstep-2-desc">Scoped to app &amp; task intent &mdash; not just a prompt suggestion.</span>
+                  <strong id="lstep-2-title">Airfall saves a rule on this PC.</strong>
+                  <span id="lstep-2-desc">The rule applies to this app and task.</span>
                 </div>
                 <span class="step-progress"></span>
               </div>
               <div class="learn-step" id="lstep-3">
                 <span class="step-num">3</span>
                 <div>
-                  <strong id="lstep-3-title">Next time, Airfall reroutes on try one.</strong>
-                  <span id="lstep-3-desc">Never repeats the same rejected click across future sessions.</span>
+                  <strong id="lstep-3-title">Airfall checks the next click.</strong>
+                  <span id="lstep-3-desc">A matching rule blocks the rejected control.</span>
                 </div>
                 <span class="step-progress"></span>
               </div>
@@ -658,316 +253,31 @@
           </div>
         </div>
       </div>
-    </section>
-
-    <!-- SECTION 5: ANY AI KEY -->
-    <section class="studio-section" id="models">
-      <div class="container">
-        <div class="sec-head">
-          <span class="sec-kicker">USE ANY AI KEY</span>
-          <h2>Use any AI key &mdash; or start 100% free.</h2>
-          <p class="sec-sub">
-            Paste any key once. Airfall detects the provider automatically, encrypts your key on your Windows machine, and never sends it through our servers.
-          </p>
-        </div>
-
-        <div class="providers-grid">
-          <div class="prov-item">
-            <span class="prov-tag">Recommended &middot; Free Voice + Vision</span>
-            <strong>Google Gemini</strong>
-            <p>Gemini 4 Hydrogen &amp; Neon + native real-time voice conversation.</p>
-          </div>
-          <div class="prov-item">
-            <span class="prov-tag">GPT-6 + Realtime</span>
-            <strong>OpenAI</strong>
-            <p>Full desktop control paired with OpenAI Realtime voices.</p>
-          </div>
-          <div class="prov-item">
-            <span class="prov-tag">Claude 5.5 + Voice Bridge</span>
-            <strong>Anthropic Claude</strong>
-            <p>Reliable desktop automation with local Windows speech and voice playback.</p>
-          </div>
-          <div class="prov-item">
-            <span class="prov-tag">Free $0 Router</span>
-            <strong>OpenRouter</strong>
-            <p>Auto-picks free vision models at $0 or lets you enter any custom model ID.</p>
-          </div>
-          <div class="prov-item">
-            <span class="prov-tag">100% Free &amp; Offline</span>
-            <strong>Ollama / LM Studio</strong>
-            <p>Runs locally on your GPU/CPU with zero API keys and zero network calls.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SECTION 6: 60-SECOND FREE API KEY GUIDE -->
-    <section class="studio-section compact-top" id="free-key">
-      <div class="container">
-        <div class="sec-head">
-          <span class="sec-kicker">60-SECOND SETUP</span>
-          <h2>Get a free API key in under a minute.</h2>
-        </div>
-
-        <div class="guide-box">
-          <div class="guide-tabs" role="tablist">
-            <button class="guide-tab active" type="button" data-gtab="gemini">Google AI Studio (Free &middot; Best)</button>
-            <button class="guide-tab" type="button" data-gtab="openrouter">OpenRouter ($0 Free)</button>
-            <button class="guide-tab" type="button" data-gtab="ollama">Ollama (Offline, No Key)</button>
-          </div>
-
-          <div class="guide-panel active" id="gpanel-gemini">
-            <ol class="guide-steps">
-              <li>Install and launch <strong>Airfall.exe</strong> on Windows 10 or 11.</li>
-              <li>Open <strong>Google AI Studio</strong>, click <strong>Create API Key</strong>, and copy your <code>AIza...</code> key.</li>
-              <li>Paste it under <strong>Drawer &rarr; Voice &amp; Models</strong> and click <strong>Save &amp; Connect</strong>.</li>
-            </ol>
-            <a class="btn-solid" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Open Google AI Studio &nearr;</a>
-          </div>
-
-          <div class="guide-panel" id="gpanel-openrouter">
-            <ol class="guide-steps">
-              <li>Create a free account on <strong>OpenRouter</strong> and open API Keys.</li>
-              <li>Generate a key (<code>sk-or-...</code>) with zero credit card needed.</li>
-              <li>Paste it into Airfall &mdash; Airfall selects <strong>openrouter/free</strong> automatically.</li>
-            </ol>
-            <a class="btn-solid" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">Open OpenRouter &nearr;</a>
-          </div>
-
-          <div class="guide-panel" id="gpanel-ollama">
-            <ol class="guide-steps">
-              <li>Download <strong>Ollama</strong> on Windows and pull a local vision model (<code>ollama pull qwen2.5vl</code>).</li>
-              <li>Select <strong>Local Ollama</strong> inside Airfall Settings (<code>http://localhost:11434/v1</code>).</li>
-              <li>Talk, click, scroll, and keep every pixel 100% on your PC.</li>
-            </ol>
-            <a class="btn-solid" href="https://ollama.com" target="_blank" rel="noopener noreferrer">Download Ollama &nearr;</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SECTION 7: COMPARISON & HARDWARE KILL SWITCH -->
-    <section class="studio-section compact-top" id="comparison">
-      <div class="container">
-        <div class="sec-head">
-          <span class="sec-kicker">WHY SWITCH</span>
-          <h2>Why people pick Airfall over paid tools.</h2>
-        </div>
-
-        <div class="cmp-grid">
-          <div class="cmp-r head">
-            <div></div>
-            <div>Airfall (Free &amp; Open Source)</div>
-            <div>Closed Paid Desktop Agents</div>
-          </div>
-          <div class="cmp-r">
-            <div class="cmp-k">Price</div>
-            <div class="cmp-v win">$0 forever (MIT)</div>
-            <div class="cmp-v dim">Monthly subscription</div>
-          </div>
-          <div class="cmp-r">
-            <div class="cmp-k">Platform</div>
-            <div class="cmp-v win">Built for Windows 10 &amp; 11</div>
-            <div class="cmp-v dim">Mac-first / waitlist</div>
-          </div>
-          <div class="cmp-r">
-            <div class="cmp-k">AI Choice</div>
-            <div class="cmp-v win">Gemini, OpenAI, Claude, OpenRouter, or offline Ollama</div>
-            <div class="cmp-v dim">Locked to one model</div>
-          </div>
-          <div class="cmp-r">
-            <div class="cmp-k">Workflow Learning &amp; Instant Jumps</div>
-            <div class="cmp-v win">Watch-once <code>.airfall</code> skills, Mistake Firewall &amp; instant jumps to pages, slides, or sections</div>
-            <div class="cmp-v dim">Slow blind scrolling &amp; repeats the same mistakes every session</div>
-          </div>
-          <div class="cmp-r">
-            <div class="cmp-k">Privacy</div>
-            <div class="cmp-v win">Runs &amp; remembers locally on your PC</div>
-            <div class="cmp-v dim">Cloud-tied sessions</div>
-          </div>
-        </div>
-
-        <div class="shortcuts-strip">
-          <div class="sc-intro">
-            <span class="sec-kicker">INSTANT HARDWARE CONTROL</span>
-            <h3>Tap a keycap or press Esc on your keyboard.</h3>
-            <p>Global double-Escape stops every click, releases held modifier keys, and clears overlays in ~1ms.</p>
-            <div class="sc-toast" id="sc-toast" aria-live="polite"></div>
-          </div>
-
-          <div class="sc-keys">
-            <button class="sc-key-row" type="button" data-sc-toast="Floating bar toggled via Ctrl + Shift + K">
-              <span class="caps"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd></span>
-              <span class="sc-label">Show / focus Airfall</span>
-            </button>
-            <button class="sc-key-row stop" id="sc-esc-row" type="button" data-sc-toast="All actions halted in 1.4ms (Esc × 2)">
-              <span class="caps"><kbd id="sc-esc-cap">Esc</kbd>&times;<kbd>2</kbd></span>
-              <span class="sc-label">Instant hard stop</span>
-            </button>
-            <button class="sc-key-row" type="button" data-sc-toast="Cycled mode cleanly (Drive / Guide / Watch / Dry)">
-              <span class="caps"><kbd>Ctrl</kbd>+<kbd>M</kbd></span>
-              <span class="sc-label">Switch mode</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- FAQ -->
-    <section class="studio-section compact-top" id="faq">
-      <div class="container">
-        <div class="sec-head">
-          <span class="sec-kicker">QUESTIONS</span>
-          <h2>Straight answers.</h2>
-        </div>
-
-        <div class="faq-list">
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>Is Airfall a free, open-source alternative to Skydive for Windows?</span>
-              <span class="faq-plus">+</span>
-            </button>
-            <div class="faq-a"><p>Yes. Airfall is 100% free and MIT open source, built directly for Windows 10 and Windows 11 with no waitlist, no monthly fee, and full voice and screen control.</p></div>
-          </div>
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>Do I need a paid subscription or credit card to start?</span>
-              <span class="faq-plus">+</span>
-            </button>
-            <div class="faq-a"><p>No. You can paste a free Google AI Studio key, use OpenRouter's free router, or connect local Ollama on your PC completely offline for $0.</p></div>
-          </div>
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>Which AI models and API keys work with Airfall?</span>
-              <span class="faq-plus">+</span>
-            </button>
-            <div class="faq-a"><p>Airfall supports Google Gemini (including native Gemini Live voice), OpenAI (GPT-6 and Realtime Voice), Anthropic Claude, OpenRouter, and local Ollama servers.</p></div>
-          </div>
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>Does Airfall upload my screen or API keys to third-party servers?</span>
-              <span class="faq-plus">+</span>
-            </button>
-            <div class="faq-a"><p>Never. API keys stay encrypted per Windows user on your machine, corrections stay local on your PC, and traffic goes straight to the AI provider you choose &mdash; or stays offline with Ollama.</p></div>
-          </div>
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>Can Airfall understand Hindi, Hinglish, and English voice commands?</span>
-              <span class="faq-plus">+</span>
-            </button>
-            <div class="faq-a"><p>Yes. Speak naturally in English, Hindi, or mixed Hinglish. Airfall matches what is actually visible on your screen before clicking or typing.</p></div>
-          </div>
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>Can I teach Airfall custom workflows or jump directly to slides and pages?</span>
-              <span class="faq-plus">+</span>
-            </button>
-            <div class="faq-a"><p>Yes. Tell Airfall &ldquo;watch how I do this&rdquo;, click through a task once, and it saves a UI-anchored <code>.airfall</code> skill that still works even when you move or resize windows. Airfall also jumps straight to exact pages, slides, or sections in documents, decks, and browsers instead of blindly scrolling.</p></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- MAKER NOTE + DOWNLOAD -->
-    <section class="studio-section compact-top" id="download">
-      <div class="container">
-        <div class="maker-note" id="maker-note">
-          <p>
-            Built by <strong data-creator-text="name">Vanshdeep Singh</strong> because Windows deserves a fast, open-source voice &amp; vision desktop agent without subscriptions or waitlists.
-          </p>
-          <div class="maker-pills">
-            <a class="maker-pill" data-creator="portfolioUrl" href="https://portfolio.vanshdeepsb.workers.dev/" target="_blank" rel="noopener noreferrer">Portfolio &nearr;</a>
-            <a class="maker-pill" data-creator="githubUrl" href="https://github.com/VanshdeepSi" target="_blank" rel="noopener noreferrer">GitHub <span data-creator-text="handle">@VanshdeepSi</span> &nearr;</a>
-          </div>
-        </div>
-
-        <div class="sec-head">
-          <span class="sec-kicker">DOWNLOAD AIRFALL</span>
-          <h2>Ready in under a minute.</h2>
-        </div>
-
-        <div class="dl-card">
-          <div class="dl-tabs" role="tablist">
-            <button class="dl-tab active" type="button" data-dl="exe">Download Installer (.exe)</button>
-            <button class="dl-tab" type="button" data-dl="src">Build from Source</button>
-          </div>
-
-          <div class="dl-pane active" id="dl-exe">
-            <h3>Airfall v1.1.0 for Windows 10 &amp; 11</h3>
-            <p>Windows 10 &amp; 11 &middot; 64-bit &middot; Free &amp; Open Source (MIT)</p>
-            <div class="dl-btns">
-              <a class="btn-solid magnetic-btn" data-creator="latestReleaseUrl" href="https://github.com/VanshdeepSi/Airfall/releases/latest">
-                Download Airfall v1.1.0 (.exe)
-              </a>
-              <a class="btn-outline" data-creator="releasesUrl" href="https://github.com/VanshdeepSi/Airfall/releases" target="_blank" rel="noopener noreferrer">
-                SHA-256 Checksums
-              </a>
-            </div>
-            <p class="dl-smartscreen">Unsigned open-source Windows binaries may show SmartScreen on first run &mdash; click <strong>More info &rarr; Run anyway</strong>, or build directly from source.</p>
-          </div>
-
-          <div class="dl-pane" id="dl-src">
-            <h3>Build directly from source</h3>
-            <p>Requires Windows 10/11 (x64), Rust stable, and Python 3.12+.</p>
-            <div class="src-wrap">
-              <pre id="src-box">git clone https://github.com/VanshdeepSi/Airfall.git
-cd Airfall
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-powershell -ExecutionPolicy Bypass -File .\scripts\deploy-airfall.ps1 -Launch</pre>
-              <button class="copy-btn" id="copy-src" type="button">Copy</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <!-- STRUCTURED 4-COLUMN SOFTWARE FOOTER -->
-  <footer class="software-footer" id="site-footer">
-    <div class="container">
-      <div class="footer-cols">
-        <div class="f-col-brand">
-          <div class="f-logo">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-              <polygon points="28,8 36,8 28.5,20 16,40" fill="currentColor"/>
-              <polygon points="36,8 49.5,44 43.5,36 28.5,20" fill="#9CA3AF"/>
-              <polygon points="16,40 28.5,20 28.5,40" fill="#9CA3AF"/>
-              <polygon points="16,40 19.2,56 10,56" fill="currentColor"/>
-              <polygon points="16,40 25.5,46.6 19.2,56" fill="#9CA3AF"/>
-              <polygon points="16,40 28.5,40 28.5,43 32.5,39 38.9,56 25.5,46.6" fill="currentColor"/>
-              <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="currentColor"/>
-            </svg>
-            <strong>Airfall</strong>
-          </div>
-          <p>Free, open-source voice &amp; vision control for Windows 10 &amp; 11.</p>
-        </div>
-
-        <div class="f-col">
-          <h4>Explore</h4>
-          <a href="#hero">Live Demo</a>
-          <a href="#how-it-works">How It Works</a>
-          <a href="#free-key">Free Key Guide</a>
-          <a href="#download">Download</a>
-        </div>
-
-        <div class="f-col">
-          <h4>Open Source</h4>
-          <a data-creator="repoUrl" href="https://github.com/VanshdeepSi/Airfall" target="_blank" rel="noopener noreferrer">GitHub</a>
-          <a data-creator="releasesUrl" href="https://github.com/VanshdeepSi/Airfall/releases" target="_blank" rel="noopener noreferrer">Releases</a>
-          <a data-creator="issuesUrl" href="https://github.com/VanshdeepSi/Airfall/issues" target="_blank" rel="noopener noreferrer">Issues</a>
-          <a data-creator="repoUrl" href="https://github.com/VanshdeepSi/Airfall/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
-        </div>
-
-        <div class="f-col">
-          <h4>Creator</h4>
-          <span class="f-creator-name" data-creator-text="builtBy">Built by Vanshdeep Singh</span>
-          <a data-creator="portfolioUrl" href="https://portfolio.vanshdeepsb.workers.dev/" target="_blank" rel="noopener noreferrer">Portfolio &nearr;</a>
-          <a data-creator="githubUrl" href="https://github.com/VanshdeepSi" target="_blank" rel="noopener noreferrer">GitHub <span data-creator-text="handle">@VanshdeepSi</span> &nearr;</a>
-        </div>
+  </section>
+  <section id="faq" class="block">
+    <div class="wrap faq reveal">
+      <div><div class="kicker">04 &nbsp; / &nbsp; Before you start</div><h2>Good to <em>know.</em></h2></div>
+      <div>
+        <details open><summary>What does Airfall cost?</summary><p>Airfall is open source. Use your own Gemini, OpenAI, Anthropic or OpenRouter key, or connect Ollama locally. Hosted providers set their own prices. Native Live Voice uses Gemini.</p></details>
+        <details><summary>How do I set up voice?</summary><p>Open Voice &amp; Models, add a <a href="https://aistudio.google.com/apikey">Gemini API key</a>, and verify it. Choose your microphone, then press Ctrl + Shift + K. With local speech recognition you can also use other compatible models.</p></details>
+        <details><summary>What stays on this PC?</summary><p>Memory, compiled routines and the encrypted Rewind journal live on your PC. Cloud tasks may send screen images, text or audio to your selected provider. Exclude sensitive apps under Privacy and review skills before sharing them.</p></details>
+        <details><summary>When does a skill use zero tokens?</summary><p>Matching a typed command and replaying a compiled routine work offline. Live Voice, new plans, translation and visual repair may call a model. An ambiguous match won’t trigger automatic replay.</p></details>
+        <details><summary>Can I undo everything?</summary><p>Rewind keeps up to 20 checkpoints. It checks recorded files for conflicts and requires the original app in front for edit undo. Sent messages, purchases and changes made inside other services can be irreversible.</p></details>
+        <details><summary>How do I take over?</summary><p>Click Stop or press Esc twice. Ghost pauses when a control requires foreground input. You choose whether to return to Drive.</p></details>
       </div>
     </div>
-  </footer>
-
+  </section>
+  <section id="download" class="block">
+    <div class="wrap reveal">
+      <img alt="" src="./assets/airfall-logo.svg" width="60" height="60">
+      <h2>Start with <em>a word.</em></h2>
+      <p>Choose the installer or extract the complete portable ZIP.</p>
+      <div class="actions"><a class="button primary" href="https://github.com/VanshdeepSi/Airfall/releases/latest">Download Airfall 2.0 ↓</a><a class="button secondary" href="https://github.com/VanshdeepSi/Airfall#readme">Read the guide ↗</a></div>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#home"><img src="./assets/airfall-logo.svg" alt="" width="28" height="28">Airfall</a>
+  <nav aria-label="Project"><a href="https://github.com/VanshdeepSi/Airfall">GitHub ↗</a><a href="https://github.com/VanshdeepSi/Airfall/releases">Releases</a><a href="https://github.com/VanshdeepSi/Airfall/issues">Support</a><a href="https://github.com/VanshdeepSi/Airfall/blob/main/LICENSE">MIT License</a></nav>
+  <a href="#home">Back to top ↑</a></div></footer>
 </body>
 </html>

@@ -18,6 +18,7 @@ use freefall_client_core::protocol::{ALL_CAPABILITIES, BrainEvent, Mode};
 use freefall_client_core::safety::{ConfirmPolicy, Decision, UserEventKind};
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
+use freefall_windows::win;
 use freefall_windows::win::audio::{AudioPlayer, MicCapturer};
 use freefall_windows::win::monitor::{Monitor, PttEvent};
 use freefall_windows::win::overlay::{
@@ -26,7 +27,6 @@ use freefall_windows::win::overlay::{
 };
 use freefall_windows::win::sidecar::{SidecarHandle, start as start_sidecar};
 use freefall_windows::win::tts::SystemSpeech;
-use freefall_windows::win;
 use serde::{Deserialize, Serialize};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
@@ -35,13 +35,18 @@ use crate::crypto;
 use crate::secrets;
 use crate::state::{self, AppSettings, AppStateData, StepRecord, TaskRecord};
 
-const CLIENT_NAME: &str = "airfall-windows/1.0";
+const CLIENT_NAME: &str = "airfall-windows/2.0";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 static EMERGENCY_STOP: AtomicBool = AtomicBool::new(false);
 
 pub fn trigger_emergency_stop() {
     EMERGENCY_STOP.store(true, Ordering::SeqCst);
+    win::skills::cancel();
+    win::xray::clear();
+    win::ghost_worker::stop();
+    win::lasso::abort();
+    win::overlay::interrupt();
     win::input::force_release_modifiers();
     win::speech_stt::abort();
     win::recorder::abort_if_recording();
@@ -72,7 +77,6 @@ pub enum UiAction {
     ToggleMic(bool),
     ToggleLive,
     SetMode(String),
-    StopAll,
     StopWatch,
     ClearOverlay,
     CycleMode,
@@ -112,6 +116,7 @@ pub enum UiAction {
 }
 
 enum ControlReply {
+    Checkpoints(Vec<serde_json::Value>),
     MemoryList {
         playbooks: Vec<serde_json::Value>,
         corrections: Vec<serde_json::Value>,
@@ -203,6 +208,9 @@ pub struct UiSnapshot {
     pub key_presence: std::collections::BTreeMap<String, bool>,
     pub key_status: Option<String>,
     pub ping_status: Option<String>,
+    pub ghost_enabled: bool,
+    pub xray_active: bool,
+    pub checkpoints: Vec<serde_json::Value>,
     pub memory_playbooks: Vec<serde_json::Value>,
     pub memory_corrections: Vec<serde_json::Value>,
     pub memory_mistake_rules: Vec<serde_json::Value>,
@@ -290,6 +298,7 @@ struct WorkerState {
     _udp_rx: Option<UdpReceiverHandle>,
     tracker_udp_addr: Option<String>,
     shell_token: Option<String>,
+    checkpoints: Vec<serde_json::Value>,
     memory_playbooks: Vec<serde_json::Value>,
     memory_corrections: Vec<serde_json::Value>,
     memory_mistake_rules: Vec<serde_json::Value>,
@@ -383,6 +392,9 @@ impl WorkerState {
             key_presence: secrets::key_presence(),
             key_status: self.key_status.clone(),
             ping_status: self.ping_status.clone(),
+            ghost_enabled: win::ghost_worker::ENABLED.load(Ordering::SeqCst),
+            xray_active: win::xray::active(),
+            checkpoints: self.checkpoints.clone(),
             memory_playbooks: self.memory_playbooks.clone(),
             memory_corrections: self.memory_corrections.clone(),
             memory_mistake_rules: self.memory_mistake_rules.clone(),
@@ -399,10 +411,32 @@ impl WorkerState {
         let tx = self.ctrl_tx.clone();
         std::thread::spawn(move || {
             if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
-                let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                let mistake_rules = val.get("mistake_rules").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                let skills = val.get("skills").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let _ = tx.send(ControlReply::Checkpoints(
+                    val.get("rewind")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default(),
+                ));
+                let playbooks = val
+                    .get("playbooks")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let corrections = val
+                    .get("corrections")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let mistake_rules = val
+                    .get("mistake_rules")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let skills = val
+                    .get("skills")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
                 let _ = tx.send(ControlReply::MemoryList {
                     playbooks,
                     corrections,
@@ -631,6 +665,10 @@ impl WorkerState {
     }
 
     fn set_mode(&mut self, raw_mode: &str) {
+        win::skills::cancel();
+        win::ghost_worker::ENABLED.store(false, Ordering::SeqCst);
+        win::ghost_worker::stop();
+        win::xray::clear();
         let norm = state::normalize_ui_mode(raw_mode);
         self.data.settings.mode = norm.into();
         if matches!(norm, "drive" | "guide" | "watch") {
@@ -823,7 +861,12 @@ impl WorkerState {
     }
 
     fn stop_all(&mut self) {
+        win::ghost_worker::stop();
+        win::ghost_worker::ENABLED.store(false, Ordering::SeqCst);
         EMERGENCY_STOP.store(false, Ordering::SeqCst);
+        win::skills::cancel();
+        win::xray::clear();
+        win::lasso::abort();
         win::input::force_release_modifiers();
         win::speech_stt::abort();
         win::recorder::abort_if_recording();
@@ -897,11 +940,16 @@ impl WorkerState {
                 }
                 continue;
             }
-            let rest = cmd.line.split_once(char::is_whitespace).map(|(_, r)| r.trim()).unwrap_or("");
-            let el_rect = cmd
-                .element
-                .as_ref()
-                .and_then(|er| self.client.as_ref().and_then(|cl| cl.resolve_element_rect(&er.table, er.n)));
+            let rest = cmd
+                .line
+                .split_once(char::is_whitespace)
+                .map(|(_, r)| r.trim())
+                .unwrap_or("");
+            let el_rect = cmd.element.as_ref().and_then(|er| {
+                self.client
+                    .as_ref()
+                    .and_then(|cl| cl.resolve_element_rect(&er.table, er.n))
+            });
             if let Some(shape) = parse_draw_command(&verb, rest, el_rect, mapping.as_ref().or(latest_map.as_ref()))
                 && let Some(ov) = &self.overlay
             {
@@ -914,7 +962,14 @@ impl WorkerState {
             match ev {
                 BrainEvent::Label(l) => {
                     self.activity = l.label.clone();
-                    if l.label.contains('›') {
+                    if l.label.starts_with("Compiled skill")
+                        || l.label.starts_with("Ghost ·")
+                        || l.label.starts_with("Repairing")
+                        || l.label.starts_with("Looking for ")
+                    {
+                        self.recent_steps.clear();
+                        self.action_ticker = l.label.clone();
+                    } else if l.label.contains('›') {
                         self.action_ticker = l.label.clone();
                         self.recent_steps = l
                             .label
@@ -958,7 +1013,9 @@ impl WorkerState {
                                     }
                                 }
                                 "Thinking" | "Thinking..." | "Connecting to Gemini Live..." => CompanionMode::Thinking,
-                                "Working" | "Reading screen..." | "Focusing window..." | "Clicking target..." => CompanionMode::Working,
+                                "Working" | "Reading screen..." | "Focusing window..." | "Clicking target..." => {
+                                    CompanionMode::Working
+                                }
                                 "Paused" => CompanionMode::Paused,
                                 "Error" => CompanionMode::Error,
                                 "Done" => CompanionMode::Done,
@@ -969,6 +1026,13 @@ impl WorkerState {
                     }
                 }
                 BrainEvent::Say(s) => {
+                    if s.text.starts_with("Restored ")
+                        || s.text.ends_with("Rewind available")
+                        || s.text.starts_with("Compiled skill")
+                        || s.text.starts_with("Skill repaired")
+                    {
+                        self.dispatch_memory_refresh();
+                    }
                     self.answer = Some(s.text.clone());
                     self.push_transcript("agent", &s.text);
                     if self.activity == "Thinking" || self.action_ticker == "Thinking" {
@@ -1337,7 +1401,10 @@ fn ink_to_shape(
         .as_deref()
         .map(|c| parse_color(c, [0.13, 0.77, 0.37, 0.96]))
         .unwrap_or([0.13, 0.77, 0.37, 0.96]);
-    let exp = Some(now + Duration::from_millis(ink.ttl_ms.unwrap_or(14_000)));
+    let exp = match ink.ttl_ms {
+        Some(0) => None,
+        ttl => Some(now + Duration::from_millis(ttl.unwrap_or(14_000).min(86_400_000))),
+    };
     let num = |k: &str| ink.params.get(k).and_then(|v| v.as_f64());
     let str_param = |k: &str| ink.params.get(k).and_then(|v| v.as_str()).map(str::to_string);
     let unit = ink.params.get("unit").and_then(|v| v.as_str());
@@ -1415,6 +1482,7 @@ fn ink_to_shape(
         InkShape::Circle => {
             let (cx, cy) = map_coord(num("x")?, num("y")?, unit, mapping);
             Some(OverlayShape::Circle {
+                fill: num("fill").unwrap_or(0.0).clamp(0., 1.) as f32,
                 id: shape_id,
                 cx,
                 cy,
@@ -1428,6 +1496,7 @@ fn ink_to_shape(
         InkShape::Rect => {
             let (x, y) = map_coord(num("x")?, num("y")?, unit, mapping);
             Some(OverlayShape::Box {
+                fill: num("fill").unwrap_or(0.0).clamp(0., 1.) as f32,
                 id: shape_id,
                 x,
                 y,
@@ -1502,6 +1571,7 @@ fn call_brain_control(brain_url: &str, mut req: serde_json::Value) -> Result<ser
         .to_string();
 
     let op_name = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    let is_skill = op_name == "skill_run";
     let is_long_op = matches!(
         op_name,
         "voice_set" | "voice_preview" | "verify_api_key" | "list_models" | "switch_vendor"
@@ -1511,9 +1581,11 @@ fn call_brain_control(brain_url: &str, mut req: serde_json::Value) -> Result<ser
     }
 
     let addr = SocketAddr::from(([127, 0, 0, 1], ctrl_port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(1200))
-        .map_err(|e| format!("control connect: {e}"))?;
-    let rw_timeout = if is_long_op {
+    let mut stream =
+        TcpStream::connect_timeout(&addr, Duration::from_millis(1200)).map_err(|e| format!("control connect: {e}"))?;
+    let rw_timeout = if is_skill {
+        Duration::from_secs(120)
+    } else if is_long_op {
         Duration::from_secs(12)
     } else {
         Duration::from_secs(4)
@@ -1651,6 +1723,7 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
         _udp_rx: udp_rx,
         tracker_udp_addr,
         shell_token,
+        checkpoints: Vec::new(),
         memory_playbooks: Vec::new(),
         memory_corrections: Vec::new(),
         memory_mistake_rules: Vec::new(),
@@ -1670,12 +1743,45 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
     st.connect();
     (st.on_snapshot)(st.snapshot());
 
+    let mut tools = (false, false);
     loop {
-        if EMERGENCY_STOP.swap(false, Ordering::SeqCst) {
+        let state = (win::xray::active(), win::ghost_worker::ENABLED.load(Ordering::SeqCst));
+        if tools != state {
+            tools = state;
+            st.needs_push = true;
+        }
+        let stopped = EMERGENCY_STOP.swap(false, Ordering::SeqCst);
+        if stopped {
             st.stop_all();
         }
+        if let Some(path) = win::ghost_worker::take_drop() {
+            if st.data.settings.mode == "drive" {
+                if let Some(c) = &mut st.client {
+                    let _ = c.send_text(&format!("Ghost file path {path}"));
+                }
+            } else {
+                st.push_transcript("agent", "Switch to Drive to use Ghost file drop.")
+            }
+        }
         let mut shutdown = false;
+        let mut cancelled = stopped;
         while let Ok(action) = rx.try_recv() {
+            if EMERGENCY_STOP.swap(false, Ordering::SeqCst) {
+                st.stop_all();
+                cancelled = true;
+            }
+            if cancelled
+                && matches!(
+                    action,
+                    UiAction::SendText(_)
+                        | UiAction::SkillRun { .. }
+                        | UiAction::ToggleMic(true)
+                        | UiAction::ToggleLive
+                        | UiAction::SetPtt(true)
+                )
+            {
+                continue;
+            }
             match action {
                 UiAction::Shutdown => {
                     shutdown = true;
@@ -1684,27 +1790,19 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                 UiAction::SendText(text) => {
                     let t = text.trim();
                     if !t.is_empty() {
-                        let active_v = state::normalize_vendor(&st.data.settings.active_vendor);
-                        if let Some(req_env) = state::vendor_key_env(active_v)
-                            && secrets::read_key(req_env).is_none()
-                        {
-                            let msg = format!("Missing API key ({req_env}) — paste your key in Voice & Models or click 'Get a free key in 60s'.");
-                            st.brain_note = Some("Add an API key (or switch to Local Ollama) in Voice & Models to start.".into());
-                            st.key_status = Some("API key required.".into());
-                            st.push_transcript("error", msg);
-                            st.needs_push = false;
-                            (st.on_snapshot)(st.snapshot());
-                            continue;
-                        }
+                        // The brain resolves offline commands before requiring a vendor key.
                         st.push_transcript("user", t);
-                        if let Some(ext) = win::last_external_hwnd() {
+                        let background = win::ghost_worker::is_background(t);
+                        if !background && let Some(ext) = win::last_external_hwnd() {
                             let _ = win::open::bring_window_to_front(ext);
                         }
                         if st.client.is_none() {
                             st.connect();
                         }
                         if let Some(c) = &mut st.client {
-                            let _ = c.capture_once();
+                            if !background {
+                                let _ = c.capture_once();
+                            }
                             st.last_frame = Instant::now();
                             if let Err(e) = c.send_text(t) {
                                 st.brain_note = Some(e.clone());
@@ -1728,7 +1826,6 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                 UiAction::ToggleMic(active) => st.set_mic_active(active),
                 UiAction::ToggleLive => st.toggle_live(),
                 UiAction::SetMode(mode) => st.set_mode(&mode),
-                UiAction::StopAll => st.stop_all(),
                 UiAction::TestMic(start) => st.set_mic_testing(start),
                 UiAction::StopWatch => {
                     st.active_watch = None;
@@ -1746,6 +1843,8 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                     st.needs_push = true;
                 }
                 UiAction::ClearOverlay => {
+                    win::xray::clear();
+                    win::lasso::abort();
                     st.active_watch = None;
                     if let Some(ov) = &st.overlay {
                         ov.clear_shapes();
@@ -1885,12 +1984,15 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                     } else {
                         let detected_vendor = secrets::detect_account_from_key(&trimmed)
                             .map(|(v, _)| v.to_string())
-                            .unwrap_or_else(|| match account.as_str() {
-                                "OPENAI_API_KEY" => "openai",
-                                "ANTHROPIC_API_KEY" => "anthropic",
-                                "OPENROUTER_API_KEY" => "openrouter",
-                                _ => "gemini",
-                            }.to_string());
+                            .unwrap_or_else(|| {
+                                match account.as_str() {
+                                    "OPENAI_API_KEY" => "openai",
+                                    "ANTHROPIC_API_KEY" => "anthropic",
+                                    "OPENROUTER_API_KEY" => "openrouter",
+                                    _ => "gemini",
+                                }
+                                .to_string()
+                            });
                         st.brain_note = None;
                         st.key_status = Some("Verifying API key...".into());
                         (st.on_snapshot)(st.snapshot());
@@ -2311,6 +2413,9 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                     st.needs_push = true;
                 }
                 UiAction::SkillRun { id } => {
+                    if let Some(ext) = win::last_external_hwnd() {
+                        let _ = win::open::bring_window_to_front(ext);
+                    }
                     let brain_url = st.active_brain_url.clone();
                     let tx = st.ctrl_tx.clone();
                     std::thread::spawn(move || {
@@ -2430,6 +2535,10 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
         }
         while let Ok(reply) = ctrl_rx.try_recv() {
             match reply {
+                ControlReply::Checkpoints(items) => {
+                    st.checkpoints = items;
+                    st.needs_push = true;
+                }
                 ControlReply::MemoryList {
                     playbooks,
                     corrections,
@@ -2764,4 +2873,49 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
     st.mic = None;
     st.client = None;
     st.supervisor.stop();
+}
+
+#[cfg(test)]
+mod desktop_checks {
+    use super::*;
+
+    #[test]
+    #[ignore = "Uses the local Airfall runtime on an interactive desktop"]
+    fn mode_and_stop_smoke() {
+        let (send, recv) = channel();
+        let worker = spawn_worker(Box::new(move |s| {
+            let _ = send.send(s);
+        }));
+        let wait = |predicate: &dyn Fn(&UiSnapshot) -> bool| {
+            let until = Instant::now() + Duration::from_secs(30);
+            loop {
+                let s = recv
+                    .recv_timeout(until.saturating_duration_since(Instant::now()))
+                    .expect("snapshot");
+                if predicate(&s) {
+                    return s;
+                }
+            }
+        };
+        wait(&|s| s.connection == "connected");
+        println!("Brain connected");
+        for mode in ["dry_run", "watch", "guide", "drive"] {
+            worker.send(UiAction::SetMode(mode.into()));
+            wait(&|s| s.settings.mode == mode);
+            println!("Mode {mode} ok");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        worker.send(UiAction::SetMode("dry_run".into()));
+        wait(&|s| s.settings.mode == "dry_run");
+        std::thread::sleep(Duration::from_millis(200));
+        win::lasso::toggle();
+        std::thread::sleep(Duration::from_millis(120));
+        let start = Instant::now();
+        trigger_emergency_stop();
+        let direct = start.elapsed();
+        wait(&|s| s.transcripts.iter().any(|t| t.text == "Stopped."));
+        let elapsed = start.elapsed();
+        println!("Stop signal {direct:?}, worker snapshot {elapsed:?}");
+        assert!(elapsed < Duration::from_millis(50));
+    }
 }

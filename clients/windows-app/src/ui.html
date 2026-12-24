@@ -6,17 +6,17 @@
 <title>Airfall</title>
 <style>
   :root {
-    --bg: rgba(10, 11, 14, 0.88);
-    --bg-drawer: #0a0b0e;
-    --surface: #14161b;
+    --bg: #101214;
+    --bg-drawer: #0e1012;
+    --surface: #191c20;
     --surface-hover: #1b1e25;
     --surface-active: rgba(247, 246, 242, 0.12);
     --ink: #f7f6f2;
     --ink-2: #9ca3af;
-    --ink-3: #6b7280;
+    --ink-3: #9099a2;
     --line: rgba(255, 255, 255, 0.08);
     --line-strong: rgba(255, 255, 255, 0.18);
-    --ok: #22c55e;
+    --ok: #85dfbe;
     --warn: #f59e0b;
     --err: #ef4444;
     --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Inter", "Nirmala UI", system-ui, sans-serif;
@@ -723,6 +723,60 @@
   .muted { color: var(--ink-3); font-size: 12px; padding: 8px 0; }
   .mono { font-family: var(--mono); }
   .status-line { font-size: 11px; color: var(--ink-2); }
+  /* Keep the native capsule and drawer heights synchronized with syncWindowHeight. */
+  :root { color-scheme:dark }
+  .shell { box-shadow:inset 0 0 0 1px #ffffff14 }
+  .bar { background:linear-gradient(175deg,#1c2023,#111315 70%);gap:6px }
+  .grip { gap:6px }
+  .brand-mark { width:21px;height:21px }
+  .status-dot { width:6px;height:6px }
+  .status-dot.ok { box-shadow:0 0 0 4px #85dfbe12 }
+  .cmd-input { min-width:0;font-size:13.5px;caret-color:var(--ok);padding-left:5px }
+  .seg,.btn,.icon-btn { border-radius:9px }
+  .seg { background:#0c0e10;height:30px }
+  .seg button { height:24px;border-radius:6px;padding:0 8px;font-weight:550 }
+  .seg button.active { color:#f8faf9;background:#30353a;box-shadow:inset 0 0 0 1px #ffffff0e }
+  .btn { font-size:11.5px;height:28px;color:#d1d6db;justify-content:center }
+  .btn[aria-pressed=true],.btn.live-on { color:#b3f6db;background:#19352e;border-color:#447761 }
+  .btn:disabled { cursor:default;opacity:.55 }
+  .btn svg { width:14px;height:14px;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linecap:round;stroke-linejoin:round }
+  #stop-btn { color:#ffb6af;border-color:#703936;background:#3b2122 }
+  #stop-btn:hover { background:#602f2d }
+  #stop-btn::before { content:"";width:7px;height:7px;border-radius:2px;background:currentColor }
+  .drawer-tabs { height:43px;padding:0 16px }
+  .tab-btn.active { border-color:var(--ok) }
+  .model-readout { max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+  .pane { padding:14px 16px;scrollbar-color:#43494c transparent;scrollbar-width:thin }
+  .tool-strip,.tool-group { display:flex;align-items:center;gap:6px;min-width:0 }
+  .tool-strip { justify-content:space-between;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--line) }
+  #rewind-strip { flex:1;justify-content:flex-end }
+  #rewind-recent { max-width:140px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px }
+  #rewind-range { width:78px;margin:0 2px;accent-color:var(--ok);cursor:pointer }
+  #rewind-steps { min-width:58px;font-variant-numeric:tabular-nums }
+  #tx-list { overflow:auto;max-height:310px;scrollbar-width:thin;overscroll-behavior:contain }
+  .tx-row { padding:11px 5px;line-height:1.55 }
+  .tx-text { overflow-wrap:anywhere;user-select:text }
+  .tx-role { color:var(--ok);font-weight:600 }
+  .local-badge { display:inline-flex;align-items:center;border-radius:5px;background:#17302a;color:#a0e8ca;padding:2px 6px;font:500 11px var(--font) }
+  .starter { text-align:center;padding:32px 8px 18px;color:var(--ink-2) }
+  .starter strong { font:600 18px "Segoe UI Variable Display",var(--font);display:block;letter-spacing:-.35px;margin-bottom:5px;color:var(--ink) }
+  .starter kbd { font:11px var(--mono);color:#c6cfd5;padding:2px 5px;border-radius:5px;border:1px solid var(--line-strong) }
+  .starter-examples { display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:16px }
+  .onboard { padding:12px;background:#15191c;border-radius:12px;border:1px solid var(--line) }
+  .field,.onboard-row input { min-width:0 }
+  button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible:not(.cmd-input) { outline:2px solid #8fe2c3;outline-offset:1px }
+  @media(max-width:615px) {
+    #wave-canvas,.model-readout,#rewind-recent,.bar .btn svg { display:none }
+    .bar,.controls,.grip { gap:3px }
+    .bar .btn,.seg button { padding:0 5px }
+    .tab-row { gap:12px }
+    .onboard-row { flex-wrap:wrap }
+  }
+  @media(prefers-reduced-motion:no-preference) {
+    .pane:not(.hidden) { animation:open-pane .17s ease-out }
+    @keyframes open-pane { from { opacity:.45;transform:translateY(-4px) } }
+  }
+  @media(prefers-reduced-motion:reduce) { * { transition:none!important;animation:none!important } }
 </style>
 </head>
 <body>
@@ -743,9 +797,10 @@
       <canvas id="wave-canvas" width="20" height="16"></canvas>
     </div>
 
-    <input class="cmd-input" id="cmd-input" type="text" placeholder="Ask Airfall..." autocomplete="off" spellcheck="false" />
+    <input class="cmd-input" id="cmd-input" type="text" aria-label="Ask Airfall" placeholder="Ask Airfall…" autocomplete="off" spellcheck="false" />
 
     <div class="controls">
+        <button class="btn" id="lasso-btn" title="Alt + Space · Draw A, then activate again for B. Esc twice cancels."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15C-1 8 8 2 15 5s7 11-1 12l-4 .3M7 20c2 3 7 1 8 0"/><circle cx="7" cy="17" r="2.7"/></svg>Lasso</button>
       <div class="seg" id="mode-seg" title="Switch execution mode (Ctrl+D)">
         <button data-mode="drive" type="button">Drive</button>
         <button data-mode="guide" type="button">Guide</button>
@@ -757,7 +812,7 @@
         <span class="live-led"></span>Mic
       </button>
 
-      <button class="btn stop-btn hidden" id="stop-btn" type="button" title="Stop immediately (Esc x 2)">
+      <button class="btn stop-btn" id="stop-btn" type="button" title="Stop immediately (Esc x 2)">
         Stop
       </button>
 
@@ -803,7 +858,7 @@
     <div class="pane" id="pane-transcript">
       <div class="onboard hidden" id="onboarding-card">
         <div class="onboard-head">
-          <span class="onboard-title">Connect any AI Provider or Local Ollama</span>
+          <span class="onboard-title">Connect a provider or use local Ollama</span>
           <button class="btn ghost" id="ob-dismiss-btn" type="button">Dismiss</button>
         </div>
         <div class="onboard-row">
@@ -815,13 +870,13 @@
             <option value="openrouter">OpenRouter ($0)</option>
             <option value="ollama">Local Ollama</option>
           </select>
-          <input class="field grow" id="ob-key-input" type="password" placeholder="Paste any API key (AIza... / sk-... / sk-ant-... / sk-or-...)" />
+          <input class="field grow" id="ob-key-input" type="password" placeholder="Paste your provider key" />
           <button class="btn primary" id="ob-save-key-btn" type="button">Save &amp; Verify</button>
           <button class="btn" id="ob-ping-btn" type="button">Test</button>
         </div>
-        <div class="status-line" id="ob-ping-out" style="margin-top:6px">Stored encrypted per-user in %APPDATA%\Airfall (DPAPI). Zero keys leave your PC except direct API calls.</div>
+        <div class="status-line" id="ob-ping-out" style="margin-top:6px">Windows encrypts keys for your account. Airfall sends them only to the selected provider.</div>
         <details class="free-helper" id="ob-free-helper">
-          <summary>Don't have a key? Get a free one in 60s</summary>
+          <summary>Get a key or connect Ollama</summary>
           <div class="free-links">
             <button class="btn" type="button" data-open-url="https://aistudio.google.com/apikey">Google AI Studio (Free &middot; Recommended)</button>
             <button class="btn" type="button" data-open-url="https://openrouter.ai/keys">OpenRouter (Free Router &middot; $0)</button>
@@ -829,7 +884,19 @@
           </div>
         </details>
       </div>
-      <div id="tx-list"></div>
+      <div class="tool-strip">
+       <div class="tool-group">
+        <button class="btn" id="ghost-btn" aria-pressed="false" title="Keep the next task in its own window"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10a8 8 0 0 1 16 0v10l-4-3-4 3-4-3-4 3Zm5-10v1m6-1v1"/></svg>Ghost</button>
+        <button class="btn" id="xray-btn" title="Translate this window in place · toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20M9 9l3-3 3 3m-6 6 3 3 3-3"/></svg>X-Ray</button>
+      </div>
+      <div class="tool-group" id="rewind-strip">
+        <span id="rewind-recent" class="muted"></span>
+        <button class="btn" id="rewind-btn" title="Undo last task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 .5 5M12 8v5l3 1"/></svg>Rewind</button>
+        <input id="rewind-range" type="range" min="1" max="1" value="1" aria-label="Actions to rewind">
+        <button class="btn ghost" id="rewind-steps">1 step</button>
+       </div>
+      </div>
+      <div id="tx-list" role="log" aria-label="Transcript"></div>
     </div>
 
     <!-- Tab 2: Memory (SQLite memory.db) -->
@@ -905,7 +972,7 @@
       </div>
 
       <details class="free-helper" id="settings-free-helper">
-        <summary>Don't have a key? Get a free one in 60s</summary>
+        <summary>Get a key or connect Ollama</summary>
         <div class="free-links">
           <button class="btn" type="button" data-open-url="https://aistudio.google.com/apikey">Google AI Studio (Free &middot; Recommended)</button>
           <button class="btn" type="button" data-open-url="https://openrouter.ai/keys">OpenRouter (Free Router &middot; $0)</button>
@@ -1268,13 +1335,14 @@ function setDrawer(open, pane) {
   $("drawer").classList.toggle("hidden", !drawerOpen);
   $("drawer-btn").classList.toggle("active", drawerOpen);
   $("drawer-btn").classList.toggle("open", drawerOpen);
+  $("drawer-btn").setAttribute("aria-expanded",String(drawerOpen));
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.pane === activePane);
   });
   ["transcript", "memory", "voice", "privacy"].forEach((p) => {
     $("pane-" + p).classList.toggle("hidden", p !== activePane);
   });
-  if (drawerOpen && activePane === "memory") {
+  if (drawerOpen && ["transcript","memory"].includes(activePane)) {
     post({ type: "memory_refresh" });
   }
   syncWindowHeight();
@@ -1400,7 +1468,7 @@ function renderMemory(playbooks, corrections, mistakeRules, skills) {
         <div class="mem-body">
           <div class="mem-app">${escHtml(sk.app_process || "desktop")} \u00b7 ${Number(sk.verified_runs || 0)} runs</div>
           <div class="mem-text">${escHtml(sk.name)}</div>
-          <div class="mem-meta">${(sk.steps || []).length} steps</div>
+          <div class="mem-meta">${(sk.steps || []).length} steps ${sk.compile_version ? " · <span class='local-badge'>Compiled · 0 tokens</span> · " + Number(sk.zero_token_runs || 0) + " local runs" : ""}</div>
         </div>
         <div class="mem-btns">
           <button class="btn primary" data-skill-run="${sk.id}" type="button">Run</button>
@@ -1590,6 +1658,8 @@ function render(s) {
 
   // Mode is strictly independent from Voice state (Drive | Guide | Watch | Dry)
   const curMode = normMode(s.settings && s.settings.mode);
+  $("ghost-btn").classList.toggle("hidden",curMode!=="drive");
+  $("ghost-btn").setAttribute("aria-pressed",String(!!s.ghost_enabled));
   document.querySelectorAll("#mode-seg button").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === curMode);
   });
@@ -1604,8 +1674,9 @@ function render(s) {
       : "Toggle Live Voice (Ctrl+Shift+K)";
   $("model-tag").textContent = s.active_model || "gemini-4-live";
 
-  const isWorking = ["Thinking", "Thinking...", "Working", "Connecting", "Waiting for you", "Reading screen...", "Focusing window...", "Clicking target..."].includes(s.activity);
-  $("stop-btn").classList.toggle("hidden", !(isWorking || s.live_on || s.ptt_active || s.mic_testing || s.active_watch));
+  const isWorking = ["Thinking", "Thinking...", "Working", "Connecting", "Waiting for you", "Reading screen...", "Focusing window...", "Clicking target..."].includes(s.activity) || /^(Compiled skill|Repairing|Ghost ·|Looking for )/.test(s.activity || "");
+  $("xray-btn").setAttribute("aria-pressed",String(!!s.xray_active));
+  liveBtn.setAttribute("aria-pressed",String(!!s.live_on));
 
   // Mic verification readout
   const rmsPct = Math.round(Math.max(0, Math.min(1, (s.mic_level || 0) * 4.0)) * 100);
@@ -1743,12 +1814,27 @@ function render(s) {
   }
 
   // Transcript feed
+  const past = s.checkpoints || [];
+  const count = past.reduce((n, item) => n + item.steps, 0);
+  $("rewind-range").max = Math.max(1, count);
+  $("rewind-recent").textContent = past.length ? past[0].label : "No checkpoints";
+  const selected = Number($("rewind-range").value);
+  $("rewind-steps").textContent = selected + (selected === 1 ? " step" : " steps");
+  for (const id of ["rewind-btn","rewind-steps","rewind-range"]) {
+    $(id).disabled = curMode !== "drive" || !count;
+  }
+  $("rewind-btn").title = curMode === "drive" ? "Undo the last task" : "Choose Drive to rewind";
+  $("rewind-recent").title = past.map(x=>x.label+" · "+x.steps).join("\n");
   const txList = $("tx-list");
   const rows = [...(s.transcripts || [])];
   if (s.answer && (!rows.length || rows[rows.length - 1].text !== s.answer)) {
     rows.push({ role: "agent", text: s.answer, is_final: true });
   }
-  if (rows.length) {
+  const serialized = JSON.stringify(rows);
+  if (serialized !== txList.dataset.lastRows) {
+    txList.dataset.lastRows = serialized;
+    const follow = txList.scrollTop + txList.clientHeight >= txList.scrollHeight - 20;
+    if (rows.length) {
     txList.innerHTML = rows.map((r) => {
       const roleCls = r.role === "user" ? "user" : (r.role === "system" ? "system" : (r.role === "error" ? "error" : ""));
       const roleLbl = r.role === "user" ? "You" : (r.role === "system" ? "System" : (r.role === "error" ? "Error" : "Airfall"));
@@ -1758,9 +1844,19 @@ function render(s) {
         <span class="tx-text">${escHtml(r.text)}</span>
       </div>`;
     }).join("");
-    txList.parentElement.scrollTop = txList.parentElement.scrollHeight;
+    if (follow) txList.scrollTop = txList.scrollHeight;
   } else {
-    txList.innerHTML = `<div class="muted">Type or speak any task. Press <span class="mono">Ctrl+Shift+K</span> for Live Voice.</div>`;
+    txList.innerHTML = `<div class="starter">
+      <strong>What would you like to do?</strong>
+      Type above or press <kbd>Ctrl + Shift + K</kbd> to talk. Double-tap <kbd>Esc</kbd> to stop.
+      <div class="starter-examples"><button class="btn" type="button">Translate this window in place</button>
+      <button class="btn" type="button">Circle this for 30 seconds</button>
+      <button class="btn" type="button">Explain this chart</button></div></div>`;
+    txList.querySelectorAll("button").forEach(btn => btn.onclick = () => {
+      $("cmd-input").value = btn.textContent;
+      $("cmd-input").focus();
+    });
+    }
   }
 
   // Memory, Provider & Voice UI
@@ -1920,7 +2016,6 @@ $("stop-btn").onclick = () => {
     snap.active_watch = null;
   }
   $("live-btn").classList.remove("live-on");
-  $("stop-btn").classList.add("hidden");
   updateEqualizer(false, 0);
   post({ type: "stop_all" });
 };
@@ -1944,6 +2039,12 @@ document.querySelectorAll(".tab-btn").forEach((b) => {
   b.onclick = () => setDrawer(true, b.dataset.pane);
 });
 
+$("rewind-btn").onclick = () => post({type:"send_text",text:"Rewind"});
+$("rewind-range").oninput = e => $("rewind-steps").textContent=e.target.value+(e.target.value==="1"?" step":" steps");
+$("rewind-steps").onclick = () => post({type:"send_text",text:"Rewind "+$("rewind-range").value+" steps"});
+$("ghost-btn").onclick = () => post({type:"ghost",enabled:$("ghost-btn").getAttribute("aria-pressed")!=="true"});
+$("xray-btn").onclick = () => post({type:"send_text",text:"Toggle X-Ray"});
+$("lasso-btn").onclick = () => post({type:"lasso"});
 $("mem-refresh-btn").onclick = () => post({ type: "memory_refresh" });
 $("mem-clear-btn").onclick = () => post({ type: "memory_clear" });
 $("teach-btn").onclick = () => {
@@ -1975,7 +2076,7 @@ $("ob-dismiss-btn").onclick = () => {
 $("ob-vendor").onchange = () => {
   const isOl = $("ob-vendor").value === "ollama";
   $("ob-key-input").type = isOl ? "text" : "password";
-  $("ob-key-input").placeholder = isOl ? "http://localhost:11434/v1" : "Paste any API key (AIza... / sk-... / sk-ant-... / sk-or-...)";
+  $("ob-key-input").placeholder = isOl ? "http://localhost:11434/v1" : "Paste your provider key";
   if (isOl && !$("ob-key-input").value.trim()) $("ob-key-input").value = "http://localhost:11434/v1";
 };
 $("ob-key-input").addEventListener("input", () => {
@@ -2097,6 +2198,19 @@ if (window.chrome && window.chrome.webview) {
     if (ev && ev.data) render(ev.data);
   });
 }
+document.addEventListener("dragover", event => {
+  if (event.dataTransfer.types.includes("Files")) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+});
+document.addEventListener("drop", event => {
+  event.preventDefault();
+  const files = event.dataTransfer.files;
+  if (files.length === 1 && window.chrome?.webview?.postMessageWithAdditionalObjects) {
+    window.chrome.webview.postMessageWithAdditionalObjects(JSON.stringify({type:"file_drop"}), [files[0]]);
+  }
+});
 post({ type: "ready" });
 </script>
 </body>

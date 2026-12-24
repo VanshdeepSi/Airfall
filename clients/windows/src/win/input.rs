@@ -38,7 +38,7 @@ pub fn set_cursor_speed(mode: &str) {
     CURSOR_SPEED.store(val, Ordering::Relaxed);
 }
 
-fn read_clipboard_text() -> Option<String> {
+pub(super) fn read_clipboard_text() -> Option<String> {
     unsafe {
         if OpenClipboard(None).is_err() {
             return None;
@@ -62,7 +62,7 @@ fn read_clipboard_text() -> Option<String> {
     }
 }
 
-fn write_clipboard_text(text: Option<&str>) -> bool {
+pub(super) fn write_clipboard_text(text: Option<&str>) -> bool {
     unsafe {
         if OpenClipboard(None).is_err() {
             return false;
@@ -117,6 +117,7 @@ pub fn paste_unicode_text(text: &str) -> Result<(), String> {
     if !write_clipboard_text(Some(text)) {
         return Err("input: failed to open Windows clipboard for Unicode paste".into());
     }
+    let paste_sequence = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
     let scan_ctrl = unsafe { MapVirtualKeyW(VK_CONTROL.0 as u32, MAPVK_VK_TO_VSC) } as u16;
     let scan_shift = unsafe { MapVirtualKeyW(VK_SHIFT.0 as u32, MAPVK_VK_TO_VSC) } as u16;
     let scan_v = unsafe { MapVirtualKeyW(b'V' as u32, MAPVK_VK_TO_VSC) } as u16;
@@ -142,7 +143,9 @@ pub fn paste_unicode_text(text: &str) -> Result<(), String> {
     };
     // Give Chrome, Electron, Antigravity, and VS Code time to consume WM_PASTE before restoring clipboard.
     std::thread::sleep(Duration::from_millis(140));
-    let _ = write_clipboard_text(prev.as_deref());
+    if unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() } == paste_sequence {
+        let _ = write_clipboard_text(prev.as_deref());
+    }
     if !sent {
         return Err("input: Ctrl+V paste was blocked by UIPI".into());
     }
@@ -664,6 +667,26 @@ fn modifier_key_record(vk: u16, key_up: bool) -> Record {
     }
 }
 
+pub(super) fn undo_focused(target: HWND) -> bool {
+    let z = b'Z' as u16;
+    let ctrl = VK_CONTROL.0;
+    let records = [
+        modifier_key_record(ctrl, false),
+        modifier_key_record(z, false),
+        modifier_key_record(z, true),
+        modifier_key_record(ctrl, true),
+    ];
+    if unsafe { GetForegroundWindow() } != target {
+        return false;
+    }
+    if send(&records) == records.len() {
+        true
+    } else {
+        force_release_modifiers();
+        false
+    }
+}
+
 /// RAII guard that guarantees all pressed modifier keys (`Ctrl`, `Shift`, `Alt`)
 /// receive `KEYEVENTF_KEYUP` in reverse order even if an intermediate step fails.
 struct ModifierGuard(Vec<u16>);
@@ -803,6 +826,11 @@ pub fn click_points_atomic(
 pub fn force_release_modifiers() {
     let mut recs: Vec<Record> = Vec::with_capacity(keys::MODIFIER_VKS.len() + 3);
     for &vk in keys::MODIFIER_VKS.iter().chain([0x10u16, 0x11u16, 0x12u16].iter()) {
+        // Do not synthesize key-up events for idle keys on the low-level hook thread.
+        // The worker also drains the input engine's tracked held-key state on abort.
+        if unsafe { GetAsyncKeyState(vk as i32) } >= 0 {
+            continue;
+        }
         let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
         let ext = if matches!(vk, 0xA3 | 0xA5 | 0x5B | 0x5C) {
             keys::KEYEVENTF_EXTENDEDKEY

@@ -11,6 +11,7 @@ images, logs, build leftovers) can reach a release.
 from __future__ import annotations
 
 import hashlib
+import re
 import sys
 from pathlib import Path
 
@@ -30,17 +31,27 @@ def problems(dist: Path) -> list[str]:
     if not dist.is_dir():
         return [f"{dist} is not a folder"]
     found = sorted(dist.iterdir())
-    out = [f"not a release file: {p.name}" for p in found if p.name not in ALLOWED or not p.is_file()]
+    manifest = "SHA256SUMS"
+    allowed = ALLOWED
+    if (dist / "SHA256SUMS.txt").exists():
+        manifest = "SHA256SUMS.txt"
+        allowed = {"Airfall.exe", manifest}
+        packages = [p.name for p in found if re.fullmatch(r"Airfall-v\d+\.\d+\.\d+-win64\.zip", p.name)]
+        if len(packages) != 1 or not (dist / "Airfall.exe").is_file():
+            return ["Expected Airfall.exe and one versioned Windows package"]
+        version = packages[0][len("Airfall-v") : -len("-win64.zip")]
+        allowed.update([packages[0], f"Airfall-Setup-{version}.exe", f"Airfall-Setup-v{version}.exe"])
+    out = [f"not a release file: {p.name}" for p in found if p.name not in allowed or not p.is_file() or p.is_symlink()]
     names = {p.name for p in found if p.is_file()}
-    if not names & set(INSTALLERS):
+    if manifest == "SHA256SUMS" and not names & set(INSTALLERS):
         out.append("no installer in the release")
-    if "SHA256SUMS" not in names:
+    if manifest not in names:
         return out + ["SHA256SUMS is missing"]
     listed: dict[str, str] = {}
-    for line in (dist / "SHA256SUMS").read_text().splitlines():
+    for line in (dist / manifest).read_text().splitlines():
         digest, _, name = line.strip().partition(" ")
         listed[name.strip().lstrip("*")] = digest
-    for name in sorted((names - {"SHA256SUMS"}) | set(listed)):
+    for name in sorted((names - {manifest}) | set(listed)):
         if name not in listed:
             out.append(f"SHA256SUMS does not list {name}")
         elif name not in names:

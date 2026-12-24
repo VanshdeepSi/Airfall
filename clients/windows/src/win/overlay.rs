@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use freefall_client_core::plan::Mapping;
-use windows_numerics::Vector2;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW,
@@ -20,6 +19,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
 };
+use windows_numerics::Vector2;
 
 #[inline]
 fn pt(x: f32, y: f32) -> Vector2 {
@@ -51,6 +51,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+const WM_OVERLAY_STOP: u32 = WM_APP + 3;
+static ACTIVE_OVERLAY: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// The hook never waits on a busy render thread.
+pub fn interrupt() {
+    let raw = ACTIVE_OVERLAY.load(std::sync::atomic::Ordering::Acquire);
+    if raw != 0 {
+        let _ = unsafe { PostMessageW(Some(HWND(raw as _)), WM_OVERLAY_STOP, WPARAM(0), LPARAM(0)) };
+    }
+}
 const WM_OVERLAY_REFRESH: u32 = WM_APP + 1;
 const WM_OVERLAY_AFFINITY: u32 = WM_APP + 2;
 const TIMER_ANIM_ID: usize = 1;
@@ -71,6 +81,7 @@ pub enum CompanionMode {
 #[derive(Debug, Clone)]
 pub enum OverlayShape {
     Box {
+        fill: f32,
         id: Option<String>,
         x: f32,
         y: f32,
@@ -82,6 +93,7 @@ pub enum OverlayShape {
         created_at: Instant,
     },
     Circle {
+        fill: f32,
         id: Option<String>,
         cx: f32,
         cy: f32,
@@ -92,6 +104,7 @@ pub enum OverlayShape {
         created_at: Instant,
     },
     Ellipse {
+        fill: f32,
         id: Option<String>,
         x: f32,
         y: f32,
@@ -275,7 +288,9 @@ impl OverlayShape {
             Self::Box { x, y, w, h, .. } | Self::Ellipse { x, y, w, h, .. } | Self::Brackets { x, y, w, h, .. } => {
                 [*x, *y, *x + *w, *y + *h]
             }
-            Self::Circle { cx, cy, r, .. } | Self::Reticle { cx, cy, r, .. } => [*cx - *r, *cy - *r, *cx + *r, *cy + *r],
+            Self::Circle { cx, cy, r, .. } | Self::Reticle { cx, cy, r, .. } => {
+                [*cx - *r, *cy - *r, *cx + *r, *cy + *r]
+            }
             Self::Line { x1, y1, x2, y2, .. } | Self::Arrow { x1, y1, x2, y2, .. } => {
                 [x1.min(*x2), y1.min(*y2), x1.max(*x2), y1.max(*y2)]
             }
@@ -359,6 +374,9 @@ struct OverlayData {
     springs: HashMap<String, ShapeSpring>,
     dismiss_targets: Vec<(String, [f32; 4])>,
     hover_dismiss_id: Option<String>,
+    xray_hidden: bool,
+    xray_revision: u64,
+    ink: super::lasso::Ink,
     clickable_active: bool,
     dismissed_ids: Vec<String>,
     secure_rects: Vec<[f32; 4]>,
@@ -384,6 +402,9 @@ impl Default for OverlayData {
             springs: HashMap::new(),
             dismiss_targets: Vec::new(),
             hover_dismiss_id: None,
+            xray_hidden: false,
+            xray_revision: 0,
+            ink: Default::default(),
             clickable_active: false,
             dismissed_ids: Vec::new(),
             secure_rects: Vec::new(),
@@ -450,9 +471,10 @@ impl OverlayHandle {
     pub fn add_shape(&self, mut shape: OverlayShape) {
         if let Ok(mut d) = self.data.lock() {
             let b = shape.bounds();
-            let hits_secure = d.secure_rects.iter().any(|s| {
-                !(b[2] < s[0] || b[0] > s[2] || b[3] < s[1] || b[1] > s[3])
-            });
+            let hits_secure = d
+                .secure_rects
+                .iter()
+                .any(|s| !(b[2] < s[0] || b[0] > s[2] || b[3] < s[1] || b[1] > s[3]));
             if !hits_secure {
                 if let Some(new_id) = shape.id().map(|s| s.to_string()) {
                     let now = Instant::now();
@@ -598,10 +620,10 @@ pub fn start_overlay() -> Result<OverlayHandle, String> {
     Ok(OverlayHandle { hwnd_raw, data })
 }
 
-struct Renderer {
+pub(super) struct Renderer {
     _d2d: ID2D1Factory,
     _dwrite: IDWriteFactory,
-    rt: ID2D1DCRenderTarget,
+    pub(super) rt: ID2D1DCRenderTarget,
     text_fmt: IDWriteTextFormat,
     badge_fmt: IDWriteTextFormat,
     live_badge_fmt: IDWriteTextFormat,
@@ -743,7 +765,13 @@ impl Renderer {
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
         let text_fmt = unsafe {
-            create_text_format(&dwrite, w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_MEDIUM, 13.5, false)
+            create_text_format(
+                &dwrite,
+                w!("Segoe UI Variable Text"),
+                DWRITE_FONT_WEIGHT_MEDIUM,
+                14.0,
+                false,
+            )
         }?;
         let badge_fmt = unsafe {
             create_text_format(&dwrite, w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.5, true)
@@ -796,12 +824,12 @@ impl Renderer {
     }
 
     #[inline]
-    fn to_dip(&self, phys_x: f32, phys_y: f32) -> (f32, f32) {
+    pub(super) fn to_dip(&self, phys_x: f32, phys_y: f32) -> (f32, f32) {
         phys_to_dip(phys_x, phys_y, self.vx, self.vy, self.dpi)
     }
 
     #[inline]
-    fn len_dip(&self, phys_len: f32) -> f32 {
+    pub(super) fn len_dip(&self, phys_len: f32) -> f32 {
         phys_len_to_dip(phys_len, self.dpi)
     }
 
@@ -867,7 +895,8 @@ impl Renderer {
             .map(|(id, _)| id.clone());
         let hover_changed = hovered != data.hover_dismiss_id;
         data.hover_dismiss_id = hovered;
-        let want_clickable = data.hover_dismiss_id.is_some();
+        data.dirty |= data.ink.tick();
+        let want_clickable = data.ink.active || data.hover_dismiss_id.is_some();
         if want_clickable != data.clickable_active {
             data.clickable_active = want_clickable;
             unsafe {
@@ -878,7 +907,22 @@ impl Renderer {
             }
         }
 
-        let empty = data.shapes.is_empty() && data.bubble.is_none();
+        let (changed, marks, step) = super::xray::frame(&mut data.xray_revision);
+        data.dirty |= changed;
+        if data.xray_hidden == marks.is_empty() {
+            data.xray_hidden = !marks.is_empty();
+            let affinity = if data.xray_hidden || !data.draw_visible {
+                WDA_EXCLUDEFROMCAPTURE
+            } else {
+                WDA_NONE
+            };
+            let _ = unsafe { SetWindowDisplayAffinity(hwnd, affinity) };
+        }
+        let empty = marks.is_empty()
+            && !data.ink.active
+            && data.ink.badges.is_empty()
+            && data.shapes.is_empty()
+            && data.bubble.is_none();
         let has_active_anim = spring_moving
             || hover_changed
             || data.shapes.iter().any(|s| {
@@ -917,10 +961,13 @@ impl Renderer {
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
-                a: 0.0,
+                // Layered windows pass fully transparent pixels through even
+                // without WS_EX_TRANSPARENT. Leave one alpha bit for ink input.
+                a: if data.ink.active { 0.008 } else { 0.0 },
             }));
         }
 
+        unsafe { self.draw_xray(&marks, step) };
         let mut next_dismiss: Vec<(String, [f32; 4])> = Vec::new();
 
         for shape in &data.shapes {
@@ -939,6 +986,7 @@ impl Renderer {
             }
         }
         data.dismiss_targets = next_dismiss;
+        unsafe { self.draw_ink(&data.ink, cursor) };
 
         if let Some((text, _)) = &data.bubble {
             let (dip_vw, _) = self.dip_viewport();
@@ -976,7 +1024,7 @@ impl Renderer {
         data.was_empty = empty;
     }
 
-    unsafe fn brush(&self, rgba: [f32; 4]) -> Option<ID2D1SolidColorBrush> {
+    pub(super) unsafe fn brush(&self, rgba: [f32; 4]) -> Option<ID2D1SolidColorBrush> {
         unsafe {
             self.rt
                 .CreateSolidColorBrush(
@@ -989,6 +1037,97 @@ impl Renderer {
                     None,
                 )
                 .ok()
+        }
+    }
+
+    pub(super) unsafe fn fit_text(&self, text: &str, rect: D2D_RECT_F, brush: &ID2D1SolidColorBrush) {
+        use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP};
+        let wide: Vec<_> = text.encode_utf16().collect();
+        let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+        unsafe {
+            if let Ok(layout) = self._dwrite.CreateTextLayout(&wide, &self.badge_fmt, w, h) {
+                let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                let _ = layout.GetMetrics(&mut metrics);
+                let size = (12.5 * (w / metrics.width.max(1.)).min(h / metrics.height.max(1.))).clamp(5., 44.);
+                let _ = layout.SetFontSize(
+                    size,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: wide.len() as u32,
+                    },
+                );
+                self.rt.DrawTextLayout(
+                    pt(rect.left, rect.top),
+                    &layout,
+                    brush,
+                    windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
+        }
+    }
+
+    unsafe fn draw_ink(&self, ink: &super::lasso::Ink, cursor: POINT) {
+        if !ink.active && ink.badges.is_empty() {
+            return;
+        }
+        let at = |[x, y]: [i32; 2]| {
+            let (x, y) = self.to_dip(x as f32, y as f32);
+            pt(x, y)
+        };
+        unsafe {
+            let Some(paper) = self.brush([0.969, 0.965, 0.949, 0.93]) else {
+                return;
+            };
+            let Some(green) = self.brush([0.03, 0.39, 0.29, 0.98]) else {
+                return;
+            };
+            let Some(halo) = self.brush([0.21, 0.88, 0.62, 0.22]) else {
+                return;
+            };
+            for pair in ink.stroke.windows(2) {
+                let (a, b) = (at(pair[0]), at(pair[1]));
+                self.rt.DrawLine(a, b, &halo, 5., None);
+                self.rt.DrawLine(a, b, &paper, 2., None);
+            }
+            let anchor = ink.stroke.first().copied().unwrap_or([cursor.x, cursor.y]);
+            for (i, p) in ink
+                .badges
+                .iter()
+                .copied()
+                .chain(ink.active.then_some(anchor))
+                .enumerate()
+            {
+                let v = at(p);
+                let (vw, vh) = self.dip_viewport();
+                let (x, y) = (
+                    (v.X + 16.).clamp(16., (vw - 16.).max(16.)),
+                    (v.Y + 16.).clamp(16., (vh - 16.).max(16.)),
+                );
+                for (r, b) in [(16., &halo), (12., &green)] {
+                    self.rt.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(x, y),
+                            radiusX: r,
+                            radiusY: r,
+                        },
+                        b,
+                    )
+                }
+                self.rt.DrawText(
+                    &[65 + i as u16],
+                    &self.badge_fmt,
+                    &D2D_RECT_F {
+                        left: x - 11.,
+                        right: x + 11.,
+                        top: y - 11.,
+                        bottom: y + 11.,
+                    },
+                    &paper,
+                    Default::default(),
+                    Default::default(),
+                );
+            }
         }
     }
 
@@ -1042,7 +1181,10 @@ impl Renderer {
             radiusX: 8.0,
             radiusY: 8.0,
         };
-        if let Some(bg) = unsafe { self.brush([0.059, 0.063, 0.078, 0.86]) } {
+        if let Some(shadow) = unsafe { self.brush([0., 0., 0., 0.18]) } {
+            unsafe { self.rt.DrawRoundedRectangle(&rr, &shadow, 4., None) };
+        }
+        if let Some(bg) = unsafe { self.brush([0.045, 0.055, 0.066, 0.98]) } {
             unsafe { self.rt.FillRoundedRectangle(&rr, &bg) };
         }
         if let Some(border) = unsafe { self.brush([1.0, 1.0, 1.0, 0.14]) } {
@@ -1165,7 +1307,7 @@ impl Renderer {
         }
     }
 
-    unsafe fn draw_brackets(&self, x: f32, y: f32, w: f32, h: f32, color: [f32; 4], anim: f32) {
+    pub(super) unsafe fn draw_brackets(&self, x: f32, y: f32, w: f32, h: f32, color: [f32; 4], anim: f32) {
         let len = (w.min(h) * 0.22).clamp(10.0, 26.0);
         if let Some(halo) = unsafe { self.brush([0.0, 0.0, 0.0, 0.35 * anim]) } {
             unsafe {
@@ -1206,12 +1348,35 @@ impl Renderer {
         let mut dismiss_rect = None;
         match shape {
             OverlayShape::Box {
-                id, x, y, w, h, label, color, ..
+                id,
+                x,
+                y,
+                w,
+                h,
+                label,
+                color,
+                fill,
+                ..
             } => {
                 let (bx_p, by_p, bw_p, bh_p) = spring.map_or((*x, *y, *w, *h), |s| (s[0], s[1], s[2], s[3]));
                 let (bx, by) = self.to_dip(bx_p, by_p);
                 let (bw, bh) = (self.len_dip(bw_p), self.len_dip(bh_p));
                 let col = fade_col(*color);
+                if *fill > 0.
+                    && let Some(brush) = unsafe { self.brush([col[0], col[1], col[2], anim * fill]) }
+                {
+                    let rr = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: bx,
+                            top: by,
+                            right: bx + bw,
+                            bottom: by + bh,
+                        },
+                        radiusX: 5.,
+                        radiusY: 5.,
+                    };
+                    unsafe { self.rt.FillRoundedRectangle(&rr, &brush) }
+                }
                 unsafe { self.draw_brackets(bx, by, bw, bh, col, anim) };
                 if let Some(lbl) = sanitize_overlay_label(label.clone()) {
                     unsafe { self.draw_pill_label(bx, (by - 28.0).max(4.0), &lbl, col) };
@@ -1221,7 +1386,14 @@ impl Renderer {
                 }
             }
             OverlayShape::Brackets {
-                id, x, y, w, h, label, color, ..
+                id,
+                x,
+                y,
+                w,
+                h,
+                label,
+                color,
+                ..
             } => {
                 let (bx_p, by_p, bw_p, bh_p) = spring.map_or((*x, *y, *w, *h), |s| (s[0], s[1], s[2], s[3]));
                 let (bx, by) = self.to_dip(bx_p, by_p);
@@ -1235,8 +1407,11 @@ impl Renderer {
                     dismiss_rect = Some(unsafe { self.draw_dismiss_pill(bx + bw - 8.0, by - 8.0, hovered) });
                 }
             }
-            OverlayShape::Reticle { id, cx, cy, r, color, .. } => {
-                let (rcx_p, rcy_p, rr_p) = spring.map_or((*cx, *cy, *r), |s| (s[0] + s[2] * 0.5, s[1] + s[3] * 0.5, s[2] * 0.5));
+            OverlayShape::Reticle {
+                id, cx, cy, r, color, ..
+            } => {
+                let (rcx_p, rcy_p, rr_p) =
+                    spring.map_or((*cx, *cy, *r), |s| (s[0] + s[2] * 0.5, s[1] + s[3] * 0.5, s[2] * 0.5));
                 let (px, py) = self.to_dip(rcx_p, rcy_p);
                 let rr = self.len_dip(rr_p).max(6.0);
                 let col = fade_col(*color);
@@ -1263,7 +1438,14 @@ impl Renderer {
                 }
             }
             OverlayShape::Circle {
-                id, cx, cy, r, label, color, ..
+                id,
+                cx,
+                cy,
+                r,
+                label,
+                color,
+                fill,
+                ..
             } => {
                 let (rcx_p, rcy_p, rr_p) = spring.map_or((*cx, *cy, *r), |s| (s[0] + s[2] * 0.5, s[1] + s[3] * 0.5, s[2] * 0.5));
                 let (px, py) = self.to_dip(rcx_p, rcy_p);
@@ -1277,6 +1459,11 @@ impl Renderer {
                 if let Some(halo) = unsafe { self.brush([0.0, 0.0, 0.0, 0.34 * anim]) } {
                     unsafe { self.rt.DrawEllipse(&el, &halo, 2.5, None) };
                 }
+                if *fill > 0.
+                    && let Some(brush) = unsafe { self.brush([col[0], col[1], col[2], anim * fill]) }
+                {
+                    unsafe { self.rt.FillEllipse(&el, &brush) }
+                }
                 if let Some(stroke) = unsafe { self.brush(col) } {
                     unsafe { self.rt.DrawEllipse(&el, &stroke, 1.5, None) };
                 }
@@ -1288,7 +1475,15 @@ impl Renderer {
                 }
             }
             OverlayShape::Ellipse {
-                id, x, y, w, h, label, color, ..
+                id,
+                x,
+                y,
+                w,
+                h,
+                label,
+                color,
+                fill,
+                ..
             } => {
                 let (bx_p, by_p, bw_p, bh_p) = spring.map_or((*x, *y, *w, *h), |s| (s[0], s[1], s[2], s[3]));
                 let (bx, by) = self.to_dip(bx_p, by_p);
@@ -1299,6 +1494,11 @@ impl Renderer {
                     radiusX: (bw * 0.5).max(4.0),
                     radiusY: (bh * 0.5).max(4.0),
                 };
+                if *fill > 0.
+                    && let Some(brush) = unsafe { self.brush([col[0], col[1], col[2], anim * fill]) }
+                {
+                    unsafe { self.rt.FillEllipse(&el, &brush) }
+                }
                 if let Some(stroke) = unsafe { self.brush(col) } {
                     unsafe { self.rt.DrawEllipse(&el, &stroke, 1.5, None) };
                 }
@@ -1489,10 +1689,10 @@ impl Renderer {
         dismiss_rect
     }
 
-    unsafe fn draw_pill_label(&self, x: f32, y: f32, text: &str, _color: [f32; 4]) {
-        let pad_x = 11.0_f32;
+    pub(super) unsafe fn draw_pill_label(&self, x: f32, y: f32, text: &str, color: [f32; 4]) {
+        let pad_x = 15.0_f32;
         let pad_y = 5.0_f32;
-        let measured = unsafe { self.measure_text(text, &self.text_fmt, 340.0, 80.0) };
+        let measured = unsafe { self.measure_text(text, &self.text_fmt, 330.0, 80.0) };
         let (box_w, box_h) = if let Some((_, m)) = &measured {
             (
                 (m.widthIncludingTrailingWhitespace.ceil() + pad_x * 2.0).clamp(42.0, 360.0),
@@ -1514,7 +1714,7 @@ impl Renderer {
             radiusX: 7.0,
             radiusY: 7.0,
         };
-        if let Some(bg) = unsafe { self.brush([0.059, 0.063, 0.078, 0.86]) } {
+        if let Some(bg) = unsafe { self.brush([0.055, 0.064, 0.074, 0.955]) } {
             unsafe { self.rt.FillRoundedRectangle(&rr, &bg) };
         }
         if let Some(border) = unsafe { self.brush([1.0, 1.0, 1.0, 0.14]) } {
@@ -1522,7 +1722,16 @@ impl Renderer {
         }
         if let Some(fg) = unsafe { self.brush([0.97, 0.98, 0.99, 0.98]) } {
             if let Some((layout, _)) = measured {
-                unsafe { self.rt.DrawTextLayout(pt(cx + pad_x, cy + pad_y), &layout, &fg, Default::default()) };
+                if let Some(accent) = unsafe { self.brush(color) } {
+                    unsafe {
+                        self.rt
+                            .DrawLine(pt(cx + 7., cy + 7.), pt(cx + 7., cy + box_h - 7.), &accent, 2., None)
+                    }
+                }
+                unsafe {
+                    self.rt
+                        .DrawTextLayout(pt(cx + pad_x, cy + pad_y), &layout, &fg, Default::default())
+                };
             } else {
                 let trc = D2D_RECT_F {
                     left: cx + pad_x,
@@ -1543,8 +1752,8 @@ impl Renderer {
 impl Drop for Renderer {
     fn drop(&mut self) {
         unsafe {
-            let _ = DeleteObject(self.hbmp.into());
             let _ = DeleteDC(self.hdc);
+            let _ = DeleteObject(self.hbmp.into());
         }
     }
 }
@@ -1568,10 +1777,54 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     } as *mut WindowCtx;
     if !ptr.is_null() {
         let ctx = unsafe { &mut *ptr };
+        use windows::Win32::UI::WindowsAndMessaging::{WM_HOTKEY, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN};
         match msg {
+            WM_HOTKEY if wparam.0 == 82 => {
+                super::lasso::hotkey();
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN
+                if ctx.data.try_lock().is_ok_and(|d| d.ink.active) =>
+            {
+                if let Ok(mut d) = ctx.data.lock() {
+                    let p = [
+                        ctx.renderer.vx + lparam.0 as i16 as i32,
+                        ctx.renderer.vy + (lparam.0 >> 16) as i16 as i32,
+                    ];
+                    if msg == WM_RBUTTONDOWN {
+                        super::lasso::abort()
+                    } else if msg == WM_LBUTTONDOWN || !d.ink.stroke.is_empty() {
+                        d.ink.push(p)
+                    }
+                    d.dirty = true;
+                    if msg == WM_LBUTTONUP || msg == WM_RBUTTONDOWN {
+                        unsafe {
+                            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT.0 as isize);
+                        }
+                        d.clickable_active = false;
+                        if msg == WM_LBUTTONUP {
+                            d.ink.release()
+                        }
+                        unsafe { ctx.renderer.draw_frame(hwnd, &mut d, true) }
+                    }
+                }
+                return LRESULT(0);
+            }
             WM_TIMER => {
                 if let Ok(mut d) = ctx.data.lock() {
                     unsafe { ctx.renderer.draw_frame(hwnd, &mut d, false) };
+                }
+                return LRESULT(0);
+            }
+            WM_OVERLAY_STOP => {
+                if let Ok(mut d) = ctx.data.lock() {
+                    d.shapes.clear();
+                    d.springs.clear();
+                    d.dismiss_targets.clear();
+                    d.hover_dismiss_id = None;
+                    d.bubble = None;
+                    unsafe { ctx.renderer.draw_frame(hwnd, &mut d, true) };
                 }
                 return LRESULT(0);
             }
@@ -1599,9 +1852,27 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 return LRESULT(0);
             }
             WM_OVERLAY_AFFINITY => {
-                let visible = wparam.0 != 0;
+                let visible = wparam.0 != 0 && ctx.data.lock().is_ok_and(|d| !d.xray_hidden);
                 let aff = if visible { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
                 let _ = unsafe { SetWindowDisplayAffinity(hwnd, aff) };
+                return LRESULT(0);
+            }
+            windows::Win32::UI::WindowsAndMessaging::WM_DISPLAYCHANGE => {
+                // The next layered update moves and resizes the surface to the new desktop.
+                unsafe {
+                    let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+                    let (w, h) = (
+                        GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                        GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                    );
+                    if let Ok(renderer) = Renderer::new(hwnd, x, y, w.max(1), h.max(1)) {
+                        ctx.renderer = renderer;
+                        super::lasso::abort();
+                        if let Ok(mut d) = ctx.data.lock() {
+                            ctx.renderer.draw_frame(hwnd, &mut d, true)
+                        }
+                    }
+                }
                 return LRESULT(0);
             }
             WM_DPICHANGED => {
@@ -1704,7 +1975,7 @@ pub fn parse_udp_tracker_packet(buf: &[u8], expected_tag: [u8; 8], now: Instant)
             x,
             y,
             text,
-            bg_color: [0.059, 0.063, 0.078, 0.86],
+            bg_color: [0.055, 0.064, 0.074, 0.955],
             text_color: [0.97, 0.98, 0.99, 0.98],
             border_color: [1.0, 1.0, 1.0, 0.14],
             expires_at: exp,
@@ -1712,6 +1983,7 @@ pub fn parse_udp_tracker_packet(buf: &[u8], expected_tag: [u8; 8], now: Instant)
             updated_at: now,
         })),
         3 => Some(TrackerPacketAction::Upsert(OverlayShape::Circle {
+            fill: 0.0,
             id: (!id.is_empty()).then_some(id),
             cx: x + w * 0.5,
             cy: y + h * 0.5,
@@ -1825,6 +2097,8 @@ unsafe fn run_overlay_window(
         let _ = SetTimer(Some(hwnd), TIMER_ANIM_ID, 16, None);
     }
 
+    ACTIVE_OVERLAY.store(hwnd.0 as isize, std::sync::atomic::Ordering::Release);
+    super::lasso::register(hwnd);
     let _ = ready.send(Ok(hwnd.0 as isize));
 
     let mut msg = Default::default();
@@ -1843,8 +2117,15 @@ unsafe fn run_overlay_window(
             windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
             0,
         );
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(Some(hwnd), 82);
         let _ = DestroyWindow(hwnd);
     }
+    let _ = ACTIVE_OVERLAY.compare_exchange(
+        hwnd.0 as isize,
+        0,
+        std::sync::atomic::Ordering::AcqRel,
+        std::sync::atomic::Ordering::Acquire,
+    );
     drop(ctx);
     Ok(())
 }
@@ -1927,6 +2208,8 @@ pub fn map_point(fx: f64, fy: f64, mapping: Option<&Mapping>) -> (f32, f32) {
 }
 
 struct DrawOpts {
+    fill: f32,
+    duration: u64,
     id: Option<String>,
     color: [f32; 4],
     bg_color: Option<[f32; 4]>,
@@ -1937,6 +2220,8 @@ struct DrawOpts {
 fn parse_draw_opts(tokens: &[&str], default_color: [f32; 4]) -> (Vec<f64>, DrawOpts) {
     let mut nums = Vec::new();
     let mut opts = DrawOpts {
+        fill: 0.,
+        duration: 18,
         id: None,
         color: default_color,
         bg_color: None,
@@ -1948,6 +2233,12 @@ fn parse_draw_opts(tokens: &[&str], default_color: [f32; 4]) -> (Vec<f64>, DrawO
             if !id.is_empty() {
                 opts.id = Some(id.to_string());
             }
+        } else if t == "fill" || t == "solid" {
+            opts.fill = if t == "solid" { 1. } else { 0.24 };
+        } else if t == "hollow" {
+            opts.fill = 0.;
+        } else if let Some(Ok(seconds)) = t.strip_prefix("duration=").map(str::parse::<u64>) {
+            opts.duration = seconds.clamp(1, 86400);
         } else if t.eq_ignore_ascii_case("keep") {
             opts.keep = true;
         } else if let Some(c) = t.strip_prefix("color=") {
@@ -1987,7 +2278,7 @@ pub fn parse_draw_command(
     let ttl = if opts.keep {
         None
     } else {
-        Some(now + Duration::from_secs(18))
+        Some(now + Duration::from_secs(opts.duration))
     };
     let scale_x = mapping
         .filter(|m| m.frame[0] > 0)
@@ -2003,6 +2294,7 @@ pub fn parse_draw_command(
             if let Some(el) = element_rect {
                 let (x, y) = map_point(el[0] as f64, el[1] as f64, mapping);
                 return Some(OverlayShape::Box {
+                    fill: opts.fill,
                     id: opts.id,
                     x,
                     y,
@@ -2017,6 +2309,7 @@ pub fn parse_draw_command(
             if nums.len() >= 4 {
                 let (x, y) = map_point(nums[0], nums[1], mapping);
                 return Some(OverlayShape::Box {
+                    fill: opts.fill,
                     id: opts.id,
                     x,
                     y,
@@ -2035,6 +2328,7 @@ pub fn parse_draw_command(
                 let (x, y) = map_point(el[0] as f64 + el[2] as f64 * 0.5, el[1] as f64 + el[3] as f64 * 0.5, mapping);
                 let r = ((el[2].max(el[3]) as f32 * 0.5) * scale_x).max(16.0);
                 return Some(OverlayShape::Circle {
+                    fill: opts.fill,
                     id: opts.id,
                     cx: x,
                     cy: y,
@@ -2048,6 +2342,7 @@ pub fn parse_draw_command(
             if nums.len() >= 3 {
                 let (cx, cy) = map_point(nums[0], nums[1], mapping);
                 return Some(OverlayShape::Circle {
+                    fill: opts.fill,
                     id: opts.id,
                     cx,
                     cy,
@@ -2064,6 +2359,7 @@ pub fn parse_draw_command(
             if let Some(el) = element_rect {
                 let (x, y) = map_point(el[0] as f64, el[1] as f64, mapping);
                 return Some(OverlayShape::Ellipse {
+                    fill: opts.fill,
                     id: opts.id,
                     x,
                     y,
@@ -2078,6 +2374,7 @@ pub fn parse_draw_command(
             if nums.len() >= 4 {
                 let (x, y) = map_point(nums[0], nums[1], mapping);
                 return Some(OverlayShape::Ellipse {
+                    fill: opts.fill,
                     id: opts.id,
                     x,
                     y,
@@ -2277,6 +2574,47 @@ fn split_parts(rest: &str) -> (Vec<&str>, Vec<&str>, Option<String>) {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "interactive Windows desktop"]
+    fn lasso_window_smoke() {
+        use crate::win::lasso;
+        let handle = start_overlay().unwrap();
+        let hwnd = HWND(handle.hwnd_raw as _);
+        let transparent = || unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize != 0 };
+        let wait = |expected| {
+            let t = Instant::now();
+            while transparent() != expected && t.elapsed() < Duration::from_secs(1) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(transparent(), expected);
+            t.elapsed()
+        };
+        assert!(transparent());
+        lasso::toggle();
+        wait(false);
+        std::thread::sleep(Duration::from_millis(120));
+        lasso::abort();
+        let elapsed = wait(true);
+        println!("Native lasso click-through restored in {elapsed:?}");
+        handle.close();
+        assert!(elapsed < Duration::from_millis(50));
+    }
+    #[test]
+    fn ink_style_and_custom_lifetime() {
+        let filled = parse_draw_command("box", "1 2 32 20 solid keep", None, None);
+        assert!(matches!(
+            filled,
+            Some(OverlayShape::Box {
+                fill: 1.0,
+                expires_at: None,
+                ..
+            })
+        ));
+        let hollow = parse_draw_command("circle", "1 2 32 hollow duration=42", None, None);
+        assert!(
+            matches!(hollow,Some(OverlayShape::Circle{fill:0.0,expires_at:Some(end),created_at:start,..}) if end-start==Duration::from_secs(42))
+        );
+    }
     #[test]
     fn clamp_overlay_box_stays_within_viewport_margins() {
         assert_eq!(clamp_overlay_box(-20.0, 4.0, 200.0, 46.0, 1920.0, 1080.0), (16.0, 16.0));

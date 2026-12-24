@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+from ..live.time_machine import record_action
 import base64
 import math
 import uuid
@@ -235,6 +236,7 @@ class WireSink(Executor):
         # last await before a line is posted.
         self.stopping = lambda: False
 
+    @record_action
     async def execute(self, cmd, frame):
         s = self.s
         if self.scripted and not s.scripted_ok(s.mode):

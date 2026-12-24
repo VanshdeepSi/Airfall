@@ -55,7 +55,17 @@ def _grows(check, small: str, big: str):
     """The two timings when the bigger text grows faster than linear on every try."""
     last = None
     for runs in TRIES:
-        s, b = _ms(check, small, runs), _ms(check, big, runs)
+        # Sample the two sizes together. Measuring all short cases before
+        # all long ones compares different CPU frequencies on mobile CPUs.
+        # Keep the same best-of counts, ratio, floor and absolute limits.
+        s = b = float("inf")
+        for i in range(runs):
+            if i % 2:
+                s = min(s, _ms(check, small, 1))
+                b = min(b, _ms(check, big, 1))
+            else:
+                b = min(b, _ms(check, big, 1))
+                s = min(s, _ms(check, small, 1))
         if not (b > FLOOR_MS and b > MAX_RATIO * max(s, FLOOR_MS / 2)):
             return None
         last = (s, b)
