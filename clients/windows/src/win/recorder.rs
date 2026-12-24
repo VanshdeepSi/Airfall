@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
-use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, WindowFromPoint};
 
 use super::{ax, monitor, probe};
 
@@ -226,6 +228,9 @@ fn run_recorder_loop(rx: Receiver<monitor::DemoRawEvent>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
+    // Resolve protection off the input hook. Never save a partial routine on a protected field.
+    let automation: Option<IUIAutomation> =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
     while let Ok(ev) = rx.recv() {
         if !RECORDING_FLAG.load(Ordering::Relaxed) {
             break;
@@ -242,6 +247,10 @@ fn run_recorder_loop(rx: Receiver<monitor::DemoRawEvent>) {
                     continue;
                 }
                 let info = ax::element_at_point(x, y).ok();
+                if info.is_none() {
+                    abort_if_recording();
+                    break;
+                }
                 if let Ok(mut st) = state().lock() {
                     if !st.recording {
                         break;
@@ -306,6 +315,18 @@ fn run_recorder_loop(rx: Receiver<monitor::DemoRawEvent>) {
                 t_ms,
                 ..
             } => {
+                // The skill naming prompt belongs to Airfall and is never part of the demonstration.
+                let foreground = unsafe { GetForegroundWindow() };
+                if should_ignore_pid(probe::pid_of(foreground), std::process::id()) {
+                    continue;
+                }
+                let safe = automation.as_ref().is_some_and(|uia| unsafe {
+                    uia.GetFocusedElement().and_then(|el| el.CurrentIsPassword()).is_ok_and(|v| !v.as_bool())
+                });
+                if !safe {
+                    abort_if_recording();
+                    break;
+                }
                 // Skip standalone modifier presses and Escape (handled by kill-switch)
                 if matches!(vk, 0x10 | 0x11 | 0x12 | 0x1B | 0x5B | 0x5C | 0xA0..=0xA5) {
                     continue;
@@ -356,6 +377,7 @@ fn run_recorder_loop(rx: Receiver<monitor::DemoRawEvent>) {
             }
         }
     }
+    drop(automation);
     unsafe {
         CoUninitialize();
     }

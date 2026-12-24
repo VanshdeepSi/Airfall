@@ -29,7 +29,15 @@ def launch(s, coro):
 
 
 async def route(s, text):
+    from . import reference
+
     shell = ShellClient()
+    if request := reference.parse(text):
+        if not reference.allowed(s):
+            await s.emit("say", text="Reference tools paused while sharing is restricted.")
+        else:
+            launch(s, reference.run(s, shell, *request))
+        return True
     if not shell.available or not getattr(s, "owner", True) or s.guard_tripped() or s.private_capture or s.stopping:
         return False
     from . import xray

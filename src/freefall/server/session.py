@@ -710,6 +710,7 @@ class Session:
                     if await route(self, text):
                         return
                     self.live.agent_text = ""
+                    self.live.awaiting_direction = False
                     await self.emit("live.transcript", role="user", text=text[-400:], final=True)
                     try:
                         if f := self.ring.newest():
@@ -1889,6 +1890,7 @@ class Session:
                 ok = self.memory_store.delete_item(str(args.get("kind") or "rule"), int(args["id"]))
                 return {"ok": ok}
             case "memory_clear":
+                self.pending_guide = None
                 self.memory_store.clear_all()
                 return {"ok": True}
             case "mistake_rule_update":
@@ -1947,12 +1949,10 @@ class Session:
                 save = bool(args.get("save", True))
                 name = str(args.get("name") or "").strip()
                 if save and name and steps:
-                    prov = self.live._fast_vision_provider() if self.live is not None else None
                     compiled = await compile_demonstration(
                         steps,
                         skill_name=name,
                         trigger_phrases=args.get("triggers") if isinstance(args.get("triggers"), list) else None,
-                        provider=prov,
                     )
                     sid = self.memory_store.save_learned_skill(
                         name=compiled["name"],
@@ -1970,12 +1970,10 @@ class Session:
                 name = str(args.get("name") or "").strip()
                 if not name or not steps:
                     return {"ok": False, "error": "demo_save requires non-empty name and steps"}
-                prov = self.live._fast_vision_provider() if self.live is not None else None
                 compiled = await compile_demonstration(
                     steps,
                     skill_name=name,
                     trigger_phrases=args.get("triggers") if isinstance(args.get("triggers"), list) else None,
-                    provider=prov,
                 )
                 sid = self.memory_store.save_learned_skill(
                     name=compiled["name"],

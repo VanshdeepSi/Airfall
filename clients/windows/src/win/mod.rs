@@ -5,6 +5,7 @@ pub mod audio;
 pub mod ax;
 pub mod capture;
 pub mod checkpoint;
+mod clipboard;
 pub mod input;
 pub mod ghost_worker;
 pub mod jpeg;

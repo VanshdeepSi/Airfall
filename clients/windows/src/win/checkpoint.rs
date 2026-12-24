@@ -72,7 +72,7 @@ pub fn dispatch(body: &[u8]) -> Value {
     if req["op"] == "snapshot" {
         let target = req["hwnd"].as_i64().map(|i| probe::hwnd(i as isize)).unwrap_or(fg);
         let clip = if req["clipboard"] == true {
-            input::read_clipboard_text()
+            super::clipboard::read()
         } else {
             None
         };
@@ -83,7 +83,7 @@ pub fn dispatch(body: &[u8]) -> Value {
     }
     let ok = match req["op"].as_str() {
         Some("clipboard") => req["before"].as_str().is_some_and(|old| {
-            input::read_clipboard_text().as_deref() == req["after"].as_str() && input::write_clipboard_text(Some(old))
+            req["after"].as_str().is_some_and(|after| super::clipboard::restore_if_unchanged(after, old))
         }),
         Some("window") => match (
             serde_json::from_value(req["before"].clone()),

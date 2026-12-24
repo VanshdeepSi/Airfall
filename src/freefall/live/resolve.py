@@ -462,7 +462,9 @@ class ProviderGrounder:
         t = getattr(self.provider, "timing", None)
         self.input_tokens += getattr(t, "input_tokens", 0) or 0
         self.output_tokens += getattr(t, "output_tokens", 0) or 0
-        for line in text.splitlines():
+        if not re.fullmatch(r"click\s+\d+\s+\d+", text.strip(), re.I):
+            return None
+        for line in text.strip().splitlines():
             if grid:
                 p = parse_line(line, width=GRID + 1, height=GRID + 1)
                 p = grid_to_frame(p, frame.width, frame.height) if isinstance(p, Command) else p

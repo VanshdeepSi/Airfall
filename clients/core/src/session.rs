@@ -469,7 +469,10 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                if self.cfg.confirm != ConfirmPolicy::Deferred || self.stopped {
+                // Autopilot covers desktop actions. Sharing a reference still needs a user reply.
+                let manual = self.cfg.confirm == ConfirmPolicy::Deferred
+                    || (self.cfg.confirm == ConfirmPolicy::Approve && r.cmd_id.as_deref() == Some("reference"));
+                if !manual || self.stopped {
                     let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
                     self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                     self.send(

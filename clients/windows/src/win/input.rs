@@ -14,19 +14,14 @@ use freefall_client_core::lines::Button;
 use freefall_client_core::plan::{Held, PlannedEvent};
 use freefall_client_core::privacy::TargetBinding;
 use freefall_client_core::protocol::Mode;
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
-};
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
     KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput,
     VIRTUAL_KEY, VK_CONTROL, VK_SHIFT, VkKeyScanExW,
 };
 
-const CF_UNICODETEXT_FMT: u32 = 13;
 static CURSOR_SPEED: AtomicU8 = AtomicU8::new(1); // 0=instant, 1=fast, 2=smooth
 
 pub fn set_cursor_speed(mode: &str) {
@@ -36,60 +31,6 @@ pub fn set_cursor_speed(mode: &str) {
         _ => 1,
     };
     CURSOR_SPEED.store(val, Ordering::Relaxed);
-}
-
-pub(super) fn read_clipboard_text() -> Option<String> {
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return None;
-        }
-        let res = (|| {
-            let h = GetClipboardData(CF_UNICODETEXT_FMT).ok()?;
-            let ptr = GlobalLock(HGLOBAL(h.0)) as *const u16;
-            if ptr.is_null() {
-                return None;
-            }
-            let mut len = 0usize;
-            while *ptr.add(len) != 0 {
-                len += 1;
-            }
-            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
-            let _ = GlobalUnlock(HGLOBAL(h.0));
-            Some(s)
-        })();
-        let _ = CloseClipboard();
-        res
-    }
-}
-
-pub(super) fn write_clipboard_text(text: Option<&str>) -> bool {
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let mut ok = true;
-        if let Some(s) = text {
-            let units: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
-            let bytes = units.len() * 2;
-            if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
-                let dst = GlobalLock(hmem) as *mut u16;
-                if !dst.is_null() {
-                    std::ptr::copy_nonoverlapping(units.as_ptr(), dst, units.len());
-                    let _ = GlobalUnlock(hmem);
-                    if SetClipboardData(CF_UNICODETEXT_FMT, Some(HANDLE(hmem.0))).is_err() {
-                        ok = false;
-                    }
-                } else {
-                    ok = false;
-                }
-            } else {
-                ok = false;
-            }
-        }
-        let _ = CloseClipboard();
-        ok
-    }
 }
 
 fn is_terminal_foreground() -> bool {
@@ -112,12 +53,25 @@ fn is_terminal_foreground() -> bool {
     )
 }
 
-pub fn paste_unicode_text(text: &str) -> Result<(), String> {
-    let prev = read_clipboard_text();
-    if !write_clipboard_text(Some(text)) {
-        return Err("input: failed to open Windows clipboard for Unicode paste".into());
-    }
-    let paste_sequence = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+fn try_paste(text: &str, check: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+    let Some(lease) = super::clipboard::Lease::borrow(text)? else {
+        // A physical Return or Tab may send a message or switch fields.
+        if text.contains(['\n','\r','\t']) {
+            return Err("Clipboard busy or contains rich data. Use a writable text field or copy plain text first.".into());
+        }
+        return Ok(false);
+    };
+    let result = check().and_then(|_| {
+        if !lease.unchanged() {
+            return Err("Clipboard changed before paste. Nothing pasted.".into());
+        }
+        send_paste()
+    });
+    lease.restore()?;
+    result.map(|_| true)
+}
+
+fn send_paste() -> Result<(), String> {
     let scan_ctrl = unsafe { MapVirtualKeyW(VK_CONTROL.0 as u32, MAPVK_VK_TO_VSC) } as u16;
     let scan_shift = unsafe { MapVirtualKeyW(VK_SHIFT.0 as u32, MAPVK_VK_TO_VSC) } as u16;
     let scan_v = unsafe { MapVirtualKeyW(b'V' as u32, MAPVK_VK_TO_VSC) } as u16;
@@ -143,9 +97,6 @@ pub fn paste_unicode_text(text: &str) -> Result<(), String> {
     };
     // Give Chrome, Electron, Antigravity, and VS Code time to consume WM_PASTE before restoring clipboard.
     std::thread::sleep(Duration::from_millis(140));
-    if unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() } == paste_sequence {
-        let _ = write_clipboard_text(prev.as_deref());
-    }
     if !sent {
         return Err("input: Ctrl+V paste was blocked by UIPI".into());
     }
@@ -153,15 +104,15 @@ pub fn paste_unicode_text(text: &str) -> Result<(), String> {
 }
 
 pub fn needs_clipboard_fallback(text: &str) -> bool {
-    !text.is_ascii() || text.contains('\n') || text.contains('\r') || text.chars().count() > 14
+    !text.is_ascii() || text.contains(['\n', '\r', '\t']) || text.chars().count() > 14
 }
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
-    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetCursorPos,
+    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     WindowFromPoint,
 };
 
-use super::{monitor, probe};
+use super::{monitor, probe, skills};
 use crate::background::{self, Msg};
 use crate::keys::{self, EXTRA_INFO, Record};
 use crate::winlist;
@@ -423,7 +374,10 @@ impl WinInput {
         // Checked again before each typed character after the first (#939
         // review): Esc, a takeover, a held modifier or another window in
         // front stops the line within one pause.
-        let user_input = monitor::user_input_count;
+        let generation = skills::generation();
+        let user_input = || {
+            if skills::generation() == generation { monitor::user_input_count() } else { u64::MAX }
+        };
         // SAFETY: GetAsyncKeyState only reads key state.
         let modifiers =
             |held: &Held| keys::modifier_guard(&|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0, &keys::held_vks(held));
@@ -453,13 +407,26 @@ impl WinInput {
                 },
             )?;
         } else {
+            let mut landing: Option<Landing> = None;
             for (idx, ev) in events.iter().enumerate() {
-                if let PlannedEvent::Unicode { text } = ev
-                    && needs_clipboard_fallback(text)
-                {
+                if let PlannedEvent::Unicode { text } = ev {
                     watch.check(&self.held)?;
-                    paste_unicode_text(text)?;
-                    continue;
+                    if text.contains('\0') {
+                        return Err("input: text contains an embedded NUL".into());
+                    }
+                    if needs_clipboard_fallback(text) && try_paste(text, || watch.check(&self.held))? {
+                        continue;
+                    }
+                }
+                if matches!(ev, PlannedEvent::MouseDown { .. })
+                    && let Some(goal) = &landing
+                {
+                    goal.verify()?;
+                    if let Some(target) = target
+                        && !owned_by(unsafe { WindowFromPoint(goal.point) }, target)
+                    {
+                        return Err("off_target_window: target changed during hover".into());
+                    }
                 }
                 if let PlannedEvent::Scroll { dx, dy } = ev {
                     let rem_x = *dx;
@@ -508,6 +475,7 @@ impl WinInput {
                     continue;
                 }
                 if let PlannedEvent::MouseMove { x, y } = ev {
+                    let goal = Landing::new(*x, *y, screen)?;
                     let mut cur = POINT::default();
                     let _ = unsafe { GetCursorPos(&mut cur) };
                     let (sx, sy) = (cur.x as f64, cur.y as f64);
@@ -546,8 +514,8 @@ impl WinInput {
                             watch.check(&self.held)?;
                         }
                     }
-                    // Guarantee exact 0px physical landing even across 125%+ DPI rounding.
-                    let _ = unsafe { SetCursorPos(x.round() as i32, y.round() as i32) };
+                    goal.verify()?;
+                    landing = Some(goal);
                     // Give WinUI 3 / Electron / Chrome hover hitboxes 28ms to settle before MouseDown.
                     if matches!(events.get(idx + 1), Some(PlannedEvent::MouseDown { .. })) {
                         std::thread::sleep(Duration::from_millis(28));
@@ -706,7 +674,54 @@ impl Drop for ModifierGuard {
     }
 }
 
-fn smooth_move_physical(x: f64, y: f64) {
+// Frame coordinates denote pixel centers. Use the same containing pixel as
+// keys::absolute, private-mode hit testing and the tagged SendInput event.
+fn pixel(x: f64, y: f64, screen: keys::VirtualScreen) -> Result<POINT, String> {
+    if !x.is_finite() || !y.is_finite() {
+        return Err("input: non-finite pointer target".into());
+    }
+    keys::absolute(x, screen[0], screen[2])?;
+    keys::absolute(y, screen[1], screen[3])?;
+    Ok(POINT { x: x.floor() as i32, y: y.floor() as i32 })
+}
+
+struct Landing {
+    point: POINT,
+    window: HWND,
+    generation: u64,
+    input: u64,
+}
+
+impl Landing {
+    fn new(x: f64, y: f64, screen: keys::VirtualScreen) -> Result<Self, String> {
+        let point = pixel(x, y, screen)?;
+        let window = unsafe { WindowFromPoint(point) };
+        if window.0.is_null() {
+            return Err("input: no window at target".into());
+        }
+        Ok(Self { point, window, generation: skills::generation(), input: monitor::user_input_count() })
+    }
+
+    fn active(&self) -> Result<(), String> {
+        if self.generation != skills::generation() || self.input == u64::MAX || self.input != monitor::user_input_count() {
+            return Err("interrupted: pointer action cancelled".into());
+        }
+        Ok(())
+    }
+
+    fn verify(&self) -> Result<(), String> {
+        self.active()?;
+        let mut cur = POINT::default();
+        unsafe { GetCursorPos(&mut cur) }.map_err(err("read cursor"))?;
+        if cur.x != self.point.x || cur.y != self.point.y || unsafe { WindowFromPoint(cur) } != self.window {
+            return Err("off_target_window: pointer or control moved before click".into());
+        }
+        Ok(())
+    }
+}
+
+fn smooth_move_physical(goal: &Landing) -> Result<(), String> {
+    let (x, y) = (goal.point.x as f64, goal.point.y as f64);
     let (screen, _) = screen_and_layout();
     let mut cur = POINT::default();
     let _ = unsafe { GetCursorPos(&mut cur) };
@@ -729,14 +744,16 @@ fn smooth_move_physical(x: f64, y: f64) {
             let ease = 1.0 - (1.0 - t).powi(3);
             (sx + (x - sx) * ease, sy + (y - sy) * ease)
         };
-        if let Ok(recs) = keys::records(&[PlannedEvent::MouseMove { x: mx, y: my }], screen) {
-            let _ = send(&recs);
+        goal.active()?;
+        let recs = keys::records(&[PlannedEvent::MouseMove { x: mx, y: my }], screen)?;
+        if send(&recs) != recs.len() {
+            return Err("input: Windows blocked pointer movement".into());
         }
         if s < steps {
             std::thread::sleep(Duration::from_millis(step_ms));
         }
     }
-    let _ = unsafe { SetCursorPos(x.round() as i32, y.round() as i32) };
+    goal.verify()
 }
 
 fn mouse_button_flags(button: Button) -> (u32, u32) {
@@ -761,6 +778,8 @@ pub fn click_points_atomic(
     if points.is_empty() {
         return Err("input: no target points supplied".into());
     }
+    let screen = screen_and_layout().0;
+    let goals = points.iter().map(|&(x, y)| Landing::new(x, y, screen)).collect::<Result<Vec<_>, _>>()?;
     let mod_vks = normalize_modifier_vks(modifiers);
     let mut guard = ModifierGuard(Vec::new());
     let clicks = count.clamp(1, 3);
@@ -777,7 +796,7 @@ pub fn click_points_atomic(
         std::thread::sleep(Duration::from_millis(25));
     }
 
-    for (idx, &(px, py)) in points.iter().enumerate() {
+    for (idx, goal) in goals.iter().enumerate() {
         if idx == 1 && first_unmodified && !mod_vks.is_empty() {
             for &vk in &mod_vks {
                 let rec = [modifier_key_record(vk, false)];
@@ -789,13 +808,14 @@ pub fn click_points_atomic(
             std::thread::sleep(Duration::from_millis(25));
         }
 
-        smooth_move_physical(px, py);
+        smooth_move_physical(goal)?;
         if hover_ms > 0 {
             std::thread::sleep(Duration::from_millis(hover_ms.min(800)));
         } else {
             std::thread::sleep(Duration::from_millis(24));
         }
         for c in 0..clicks {
+            goal.verify()?;
             let dn = [Record::Mouse { dx: 0, dy: 0, data: 0, flags: dn_flag }];
             let up = [Record::Mouse { dx: 0, dy: 0, data: 0, flags: up_flag }];
             if send(&dn) < 1 {
@@ -849,6 +869,22 @@ pub fn force_release_modifiers() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_centers_and_dispatch_agree_on_every_pixel() {
+        use freefall_client_core::plan::Mapping;
+        for left in [-1920, 0, 1920] {
+            let map = Mapping { region: [left as f64, 0.0, 1920.0, 1080.0], frame: [1920, 1080] };
+            for i in 0..1920 {
+                let (x, y) = map.to_global(i, i % 1080).unwrap();
+                let pt = pixel(x, y, [left, 0, 1920, 1080]).unwrap();
+                assert_eq!((pt.x, pt.y), (left + i as i32, i as i32 % 1080));
+            }
+        }
+        for bad in [f64::NAN, f64::INFINITY, -0.1, 1920.0] {
+            assert!(pixel(bad, 4.0, [0,0,1920,1080]).is_err());
+        }
+    }
 
     #[test]
     fn clipboard_fallback_handles_multiline_unicode_and_prompts() {

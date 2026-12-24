@@ -517,6 +517,8 @@ struct ManifestActor {
     cache: IUIAutomationCacheRequest,
     next_id: u64,
     last_manifest_id: u64,
+    last_window: HWND,
+    generation: u64,
     last_dpi: f64,
     items: Vec<CachedManifestItem>,
     scroll_items: Vec<CachedScrollPane>,
@@ -636,6 +638,8 @@ impl ManifestActor {
                 cache,
                 next_id: 0,
                 last_manifest_id: 0,
+                last_window: HWND::default(),
+                generation: 0,
                 last_dpi: 1.0,
                 items: Vec::new(),
                 scroll_items: Vec::new(),
@@ -661,6 +665,7 @@ impl ManifestActor {
     }
 
     fn walk_window(&mut self, target_hwnd: HWND, t0: Instant) -> Result<ActiveManifest, String> {
+        let generation = super::skills::generation();
         let (owner_pid, core_raw) = probe::owner_of(target_hwnd);
         let pid = if owner_pid != 0 { owner_pid } else { probe::pid_of(target_hwnd) };
         let process = probe::image_path(pid)
@@ -717,6 +722,8 @@ impl ManifestActor {
 
         self.next_id += 1;
         self.last_manifest_id = self.next_id;
+        self.last_window = target_hwnd;
+        self.generation = generation;
         self.last_dpi = dpi_scale;
         let walk_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
         let scroll_rect = scroll_panes
@@ -755,7 +762,7 @@ impl ManifestActor {
     ) -> bool {
         unsafe {
             let ct = e.CachedControlType().map(|c| c.0).unwrap_or(0);
-            let is_password = e.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(false);
+            let is_password = e.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(true);
             if is_password {
                 return false;
             }
@@ -929,15 +936,29 @@ impl ManifestActor {
         }
     }
 
+    fn current_window(&self) -> Result<(), String> {
+        if self.last_window.0.is_null() || unsafe { GetForegroundWindow() } != self.last_window
+            || self.generation != super::skills::generation()
+        {
+            return Err("stale_manifest: task stopped or foreground changed. Inspect the new window first.".into());
+        }
+        Ok(())
+    }
+
     fn resolve_live_rect(&self, item: &CachedManifestItem) -> Result<[i32; 4], String> {
+        self.current_window()?;
         let vs = virtual_screen_rect();
         let rect = unsafe {
-            item.element
-                .CurrentBoundingRectangle()
-                .ok()
-                .filter(|r| (r.right - r.left) >= 2 && (r.bottom - r.top) >= 2)
-                .map(|r| [r.left, r.top, r.right, r.bottom])
-                .unwrap_or(item.bbox_phys)
+            if !item.element.CurrentIsEnabled().is_ok_and(|b| b.as_bool())
+                || item.element.CurrentIsOffscreen().is_ok_and(|b| b.as_bool())
+            {
+                return Err("stale_manifest: control unavailable or offscreen".into());
+            }
+            let r = item.element.CurrentBoundingRectangle().map_err(err("get live control bounds"))?;
+            if r.right.saturating_sub(r.left) < 2 || r.bottom.saturating_sub(r.top) < 2 {
+                return Err("stale_manifest: control no longer has usable bounds".into());
+            }
+            [r.left, r.top, r.right, r.bottom]
         };
         let cx = rect[0] + (rect[2] - rect[0]) / 2;
         let cy = rect[1] + (rect[3] - rect[1]) / 2;
@@ -945,6 +966,33 @@ impl ManifestActor {
             return Err(format!("uia: element #{} center ({cx},{cy}) is outside virtual desktop", item.id));
         }
         Ok(rect)
+    }
+
+    fn hit_test(&self, item: &CachedManifestItem, x: i32, y: i32) -> Result<(), String> {
+        self.current_window()?;
+        unsafe {
+            let mut hit = self.uia.ElementFromPoint(POINT { x, y }).map_err(err("hit test"))?;
+            let walker = self.uia.RawViewWalker().map_err(err("UIA tree"))?;
+            // The visible label or icon can be a child of the requested control.
+            for _ in 0..6 {
+                if self.uia.CompareElements(&item.element, &hit).is_ok_and(|v| v.as_bool()) {
+                    return Ok(());
+                }
+                let Ok(parent) = walker.GetParentElement(&hit) else { break };
+                hit = parent;
+            }
+        }
+        Err("stale_manifest: another control covers the target".into())
+    }
+
+    fn check_field(&self, item: &CachedManifestItem) -> Result<(), String> {
+        self.current_window()?;
+        if !unsafe { item.element.CurrentHasKeyboardFocus() }.is_ok_and(|b| b.as_bool())
+            || !unsafe { item.element.CurrentIsPassword() }.is_ok_and(|b| !b.as_bool())
+        {
+            return Err("uia: field lost focus or is protected. No further input sent.".into());
+        }
+        Ok(())
     }
 
     fn click_element(
@@ -972,21 +1020,22 @@ impl ManifestActor {
         let cx = bbox[0] + (bbox[2] - bbox[0]) / 2;
         let cy = bbox[1] + (bbox[3] - bbox[1]) / 2;
 
+        self.hit_test(item, cx, cy)?;
         if invoke_first && modifiers.is_empty() && button.eq_ignore_ascii_case("left") && count <= 1 {
             let invoked = unsafe {
                 if let Ok(p) = item.element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-                    && p.Invoke().is_ok()
                 {
+                    p.Invoke().map_err(err("uia: check the result of Invoke before retrying"))?;
                     Some("uia-invoke")
                 } else if let Ok(p) =
                     item.element
                         .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
-                    && p.Select().is_ok()
                 {
+                    p.Select().map_err(err("uia: check the selection before retrying"))?;
                     Some("uia-select")
                 } else if let Ok(p) = item.element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
-                    && p.Toggle().is_ok()
                 {
+                    p.Toggle().map_err(err("uia: check the toggle before retrying"))?;
                     Some("uia-toggle")
                 } else {
                     None
@@ -1005,6 +1054,7 @@ impl ManifestActor {
             }
         }
 
+        self.hit_test(item, cx, cy)?;
         let btn = match button.trim().to_ascii_lowercase().as_str() {
             "right" => Button::Right,
             "middle" => Button::Middle,
@@ -1053,66 +1103,85 @@ impl ManifestActor {
         let cx = bbox[0] + (bbox[2] - bbox[0]) / 2;
         let cy = bbox[1] + (bbox[3] - bbox[1]) / 2;
 
-        if clear_first
-            && !press_enter
-            && !text.contains('\n')
-            && item.control_type == uia::control::EDIT
+        self.hit_test(item, cx, cy)?;
+        if !unsafe { item.element.CurrentIsPassword() }.is_ok_and(|v| !v.as_bool()) {
+            return Err("uia: protected or unreadable field".into());
+        }
+        let value = unsafe { item.element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok();
+        if let Some(p) = &value
+            && unsafe { p.CurrentIsReadOnly() }.is_ok_and(|v| v.as_bool())
         {
-            let set_ok = unsafe {
-                if let Ok(p) = item.element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-                    && !p.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(true)
-                    && p.SetValue(&BSTR::from(text)).is_ok()
-                {
-                    p.CurrentValue().map(|v| v.to_string() == text).unwrap_or(false)
-                } else {
-                    false
-                }
-            };
-            if set_ok {
-                return Ok(ElementExecResult {
-                    ok: true,
-                    via: "uia-value-pattern".into(),
-                    id,
-                    x: cx,
-                    y: cy,
-                    bbox_phys: bbox,
-                    dpi_scale: self.last_dpi,
-                });
+            return Err("uia: the field is read-only".into());
+        }
+        let previous = value.as_ref().and_then(|p| unsafe { p.CurrentValue() }.ok())
+            .map(|v| v.to_string().replace("\r\n", "\n"));
+        // Never replay an edit if a provider reports an error after changing its value.
+        let direct = clear_first && item.control_type == uia::control::EDIT && value.is_some();
+        if let Some(pattern) = value.as_ref().filter(|_| direct) {
+            self.current_window()?;
+            unsafe { pattern.SetValue(&BSTR::from(text)) }
+                .map_err(err("uia: check the field before retrying a rejected replacement"))?;
+        }
+        if !direct || press_enter {
+            if unsafe { item.element.SetFocus() }.is_err() || self.check_field(item).is_err() {
+                self.hit_test(item, cx, cy)?;
+                super::input::click_points_atomic(&[(cx as f64, cy as f64)], Button::Left, 1, 30, &[], false)?;
+                std::thread::sleep(Duration::from_millis(45));
+            }
+            self.check_field(item)?;
+        }
+        let press = |key: &str| [
+            PlannedEvent::KeyDown { key: key.into() },
+            PlannedEvent::KeyUp { key: key.into() },
+        ];
+        if !direct {
+            if clear_first {
+                // Select first and replace in a single edit. Never erase a field before a paste can run.
+                let mut select = vec![PlannedEvent::KeyDown { key: "ctrl".into() }];
+                select.extend(press("a"));
+                select.push(PlannedEvent::KeyUp { key: "ctrl".into() });
+                super::input::drive_physical_events(&select)?;
+                self.check_field(item)?;
+            }
+            if !text.is_empty() {
+                super::input::drive_physical_events(&[PlannedEvent::Unicode { text: text.into() }])?;
+            } else if clear_first {
+                super::input::drive_physical_events(&press("backspace"))?;
             }
         }
-
-        let _ = unsafe { item.element.SetFocus() };
-        let mut events = vec![
-            PlannedEvent::MouseMove {
-                x: cx as f64,
-                y: cy as f64,
-            },
-            PlannedEvent::MouseDown { button: Button::Left },
-            PlannedEvent::MouseUp { button: Button::Left },
-            PlannedEvent::Sleep { ms: 45 },
-        ];
-        if clear_first {
-            events.push(PlannedEvent::KeyDown { key: "ctrl".into() });
-            events.push(PlannedEvent::KeyDown { key: "a".into() });
-            events.push(PlannedEvent::KeyUp { key: "a".into() });
-            events.push(PlannedEvent::KeyUp { key: "ctrl".into() });
-            events.push(PlannedEvent::Sleep { ms: 20 });
-            events.push(PlannedEvent::KeyDown { key: "backspace".into() });
-            events.push(PlannedEvent::KeyUp { key: "backspace".into() });
-            events.push(PlannedEvent::Sleep { ms: 25 });
-        }
-        if !text.is_empty() {
-            events.push(PlannedEvent::Unicode { text: text.to_string() });
+        if let Some(pattern) = &value {
+            let expected = text.replace("\r\n", "\n");
+            let mut matched = false;
+            for delay in [0, 30, 60, 100] {
+                std::thread::sleep(Duration::from_millis(delay));
+                self.current_window()?;
+                if let Ok(current) = unsafe { pattern.CurrentValue() } {
+                    let current = current.to_string().replace("\r\n", "\n");
+                    let inserted = previous.as_ref().is_some_and(|old| {
+                        current != *old && current.match_indices(&expected).any(|(i, _)| {
+                            let tail = &current[i + expected.len()..];
+                            old.starts_with(&current[..i]) && old.ends_with(tail) && old.len() >= i + tail.len()
+                        })
+                    });
+                    if (clear_first && current == expected) || (!clear_first && (expected.is_empty() || inserted)) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if !matched {
+                return Err("uia: could not verify text. Check the field before continuing. Enter was not sent.".into());
+            }
+        } else if !text.is_empty() || clear_first {
+            return Err("uia: review the typed text. This app does not expose it for verification. Enter was not sent.".into());
         }
         if press_enter {
-            events.push(PlannedEvent::Sleep { ms: 35 });
-            events.push(PlannedEvent::KeyDown { key: "return".into() });
-            events.push(PlannedEvent::KeyUp { key: "return".into() });
+            self.check_field(item)?;
+            super::input::drive_physical_events(&press("return"))?;
         }
-        super::input::drive_physical_events(&events)?;
         Ok(ElementExecResult {
             ok: true,
-            via: "uia-bbox-type".into(),
+            via: if direct { "uia-value-pattern" } else { "uia-focus-type" }.into(),
             id,
             x: cx,
             y: cy,
@@ -1232,14 +1301,12 @@ impl ManifestActor {
                 .uia
                 .ElementFromPoint(POINT { x, y })
                 .map_err(err("ElementFromPoint"))?;
-            let is_password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false);
+            if !el.CurrentIsPassword().is_ok_and(|v| !v.as_bool()) {
+                return Err("uia: protected or unreadable field".into());
+            }
             let pid = el.CurrentProcessId().unwrap_or(0) as u32;
             let ct = el.CurrentControlType().map(|c| c.0).unwrap_or(0);
-            let name = if is_password {
-                String::new()
-            } else {
-                el.CurrentName().map(|s| s.to_string()).unwrap_or_default()
-            };
+            let name = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
             let automation_id = el.CurrentAutomationId().map(|s| s.to_string()).unwrap_or_default();
             let class_name = el.CurrentClassName().map(|s| s.to_string()).unwrap_or_default();
             let parent_name = self
@@ -1493,7 +1560,7 @@ pub fn type_manifest_element(
             reply: tx,
         })
         .map_err(|_| "uia: manifest worker stopped".to_string())?;
-    rx.recv_timeout(Duration::from_secs(5))
+    rx.recv_timeout(Duration::from_secs(20))
         .map_err(|_| "uia: type_into_element timed out".to_string())?
 }
 

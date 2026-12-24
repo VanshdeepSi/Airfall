@@ -2,7 +2,7 @@
 
 [![Airfall uses your Windows apps by voice or text. See five everyday tasks in 30 seconds.](./docs/og-image.png)](https://vanshdeepsi.github.io/Airfall/#demo)
 
-[Download v2.0.1](https://github.com/VanshdeepSi/Airfall/releases/latest) · [Watch the 30-second demo](https://vanshdeepsi.github.io/Airfall/#demo) · [Try the playground](https://vanshdeepsi.github.io/Airfall/#sandbox) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
+[Download v2.0.2](https://github.com/VanshdeepSi/Airfall/releases/latest) · [Watch the 30-second demo](https://vanshdeepsi.github.io/Airfall/#demo) · [Try the playground](https://vanshdeepsi.github.io/Airfall/#sandbox) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
 
 Airfall is an AI assistant for Windows 10 and 11 x64. Tell it what you need by voice or text. **Drive** can open an app, click controls and enter data. **Guide** highlights the next step so you can do it yourself.
 
@@ -41,6 +41,21 @@ For a **repeated task**, open **Memory → Teach**, demonstrate the steps and na
 | Rewind | Say “Undo last task” or “Rewind 2 steps”, or use the scrubber in **Transcript**. | Drive journals supported changes and restores them in reverse order. Review the transcript for restored items or conflicts. |
 | X-Ray | Say “Turn on X-Ray translate to English” or use **X-Ray** in Transcript. | Windows OCR reads the active window. A model translates uncached text. Guide trails advance as you click the highlighted controls. Switching windows or pressing Stop ends the overlay. |
 | Ghost Worker | In Drive, say “In the background, select the Summary tab in Excel.” | Name an open window. Ghost targets its accessible controls and shows progress in a draggable corner preview. A foreground-only step pauses. Allow returns to Drive for your next instruction. |
+
+### When Airfall needs help
+
+If Airfall pauses after a click or edit, check the app before repeating the command. The first attempt may already have changed something. In **Transcript**, choose **Teach** to show the steps, then select **Done** and name the routine. Keep secrets out of demonstrations. Recorded text can be saved with the skill. With the same app focused, try a natural variant such as “Please show the fourth slide” for a skill named “Go to slide 4”.
+
+| Transcript tool | Example | What happens |
+| --- | --- | --- |
+| Web | `/web How do I freeze the top row in Excel for Windows?` | A compatible Gemini model searches for instructions and returns sources. |
+| Image | Select the relevant part of a picture with Lasso, then type `/image Which icon opens the chart settings?` | The selected vision provider receives the question and Lasso regions. |
+| YouTube | `/video <public YouTube link> Which steps add a chart?` | A compatible Gemini model studies the supplied video and is asked to cite timestamps. |
+| Saved guides | `/save-guide Excel charts`, then `/guide Excel charts` | Keep the latest answer locally and read it again offline. Use `/guide` to list names or `/forget-guide Excel charts` to delete one. |
+
+Lookups ask before sharing, including in Autopilot. Review the question and selection first. Web and video lookups require your own Gemini access and may incur charges. A lookup sends no desktop capture beyond any explicitly selected regions for Image. Live voice and other screen features have their own sharing settings. Reference answers are displayed as text. Airfall checks quoted labels against the current window locally and lists unique matches under **Visible now**. Use Teach to turn steps you verified into a runnable skill.
+
+Some apps hide their controls, block input, or expose incomplete text. In these cases Airfall can pause for you to check the result. Use Guide for unfamiliar tasks and review any action that sends, deletes or purchases something.
 
 ### Controls and overlays
 
@@ -102,6 +117,6 @@ The website smoke tests use the installed Chrome browser. Set `$env:BROWSER_CHAN
 
 The WebView2 capsule lives in `clients/windows-app/src/ui.html`. The Win32, UI Automation and Direct2D modules live under `clients/windows/src/win/`. The Python WebSocket brain, Live tools and SQLite store live under `src/freefall/`. The website builds from `website/` into `docs/`.
 
-Use `scripts/package-release.ps1` with `-PythonDir` pointing to a complete standalone Python distribution with the project and voice dependencies installed. For an installer, use Inno Setup 6 and `scripts/build-installer.ps1 -Version 2.0.1 -PythonDir <runtime>`. Test the staged app with `Airfall.exe --self-test`.
+Use `scripts/package-release.ps1` with `-PythonDir` pointing to a complete standalone Python distribution with the project and voice dependencies installed. For an installer, use Inno Setup 6 and `scripts/build-installer.ps1 -Version 2.0.2 -PythonDir <runtime>`. Test the staged app with `Airfall.exe --self-test`.
 
 See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md).

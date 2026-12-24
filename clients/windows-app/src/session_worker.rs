@@ -1026,6 +1026,11 @@ impl WorkerState {
                     }
                 }
                 BrainEvent::Say(s) => {
+                    if s.text.starts_with("Lookup cancelled.") || s.text.starts_with("Lookup timed out.") {
+                        if self.confirm.as_ref().is_some_and(|c| c.confirm_id.starts_with("reference_")) {
+                            self.confirm = None;
+                        }
+                    }
                     if s.text.starts_with("Restored ")
                         || s.text.ends_with("Rewind available")
                         || s.text.starts_with("Compiled skill")
@@ -2365,6 +2370,9 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                     });
                 }
                 UiAction::DemoStart => {
+                    if let Some(ext) = win::last_external_hwnd() {
+                        let _ = win::open::bring_window_to_front(ext);
+                    }
                     match win::recorder::start() {
                         Ok(()) => {
                             st.demo_recording = true;
@@ -2398,9 +2406,13 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
                                 &brain_url,
                                 serde_json::json!({"op": "demo_save", "name": sname, "steps": steps_json}),
                             );
-                            if res.is_ok() {
-                                let _ = tx.send(ControlReply::ActionNotice(format!("Learned skill: {sname}")));
-                            }
+                            let message = match res {
+                                Ok(value) if value.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                                    format!("Learned skill: {sname}")
+                                }
+                                _ => "Could not save the demonstration. Check the connection and try Teach again.".into(),
+                            };
+                            let _ = tx.send(ControlReply::ActionNotice(message));
                             if let Ok(val) = call_brain_control(&brain_url, serde_json::json!({"op": "memory_list"})) {
                                 let playbooks = val.get("playbooks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                                 let corrections = val.get("corrections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
@@ -2851,6 +2863,7 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
         if st.demo_recording {
             let rs = win::recorder::status();
             if !rs.recording {
+                st.brain_note = Some("Recording stopped. Skip protected or unavailable fields and try Teach again.".into());
                 st.demo_recording = false;
                 st.demo_step_count = 0;
                 st.needs_push = true;

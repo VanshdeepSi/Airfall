@@ -1,3 +1,12 @@
+# Airfall v2.0.2
+
+December 24, 2026 · Windows 10 and 11 x64
+
+- Fixed a one-pixel pointer offset. Airfall checks the window and cursor before clicking, and stops when a zoomed target is unclear.
+- Added field checks for Windows UI Automation, protected clipboard handling, and an automatic pause on uncertain results in the Live goal loop.
+- Added Teach, Web, Image, YouTube and Saved guides to Transcript. Supported routines can run locally with more natural phrasing. Teach keeps demonstration steps local during compilation.
+- Reference lookups request approval. Web and public YouTube video support require compatible Gemini access. Image uses Lasso and the selected vision provider. Save a guide locally to review it later. Reference text cannot run commands.
+
 # Website update
 
 December 24, 2026

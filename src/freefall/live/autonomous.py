@@ -124,12 +124,16 @@ class AutonomousExecutor:
         last_app = "desktop"
         from .skill_compiler import Recorder, match
         trace = Recorder()
-        planner = self._planner_provider()
-        if planner is None:
-            self.running = False
-            self.active_goal = None
-            return {"ok": False, "error": "no vision planner provider available for execute_goal"}
 
+        async def paused(reason):
+            await self._set_ticker(last_app.title(), "Paused · Check the app or choose Teach")
+            return {"ok": False, "error": reason, "paused": True, "steps": step, "history": history}
+
+        def uncertain(result):
+            return (not result.get("ok") or result.get("verified") is False
+                    or result.get("outcome", "OK") != "OK" or result.get("found") is False)
+
+        step = 0
         try:
             # Learned Skill Fast-Path: replay verified Teach-by-Demonstration skill before LLM loop
             if self.memory is not None:
@@ -141,7 +145,9 @@ class AutonomousExecutor:
                         from .local_commands import replay
                         return await replay(self.s, *found)
                 matched_skill = self.memory.match_learned_skill(init_app, clean_goal)
-                if matched_skill and matched_skill.get("compile_version"):
+                if matched_skill and (matched_skill.get("compile_version") or clean_goal.casefold() not in {
+                    phrase.casefold() for phrase in [matched_skill["name"], *matched_skill.get("trigger_phrases", [])]
+                }):
                     matched_skill = None
                 if matched_skill is not None:
                     await self._set_ticker(init_app.title(), f"Running skill: {matched_skill['name']}")
@@ -158,6 +164,12 @@ class AutonomousExecutor:
                             "summary": f"Ran learned skill '{matched_skill['name']}'",
                             "history": [f"Skill replay: {matched_skill['name']} ({sk_res.get('steps_executed', 0)} steps)"],
                         }
+
+                    return await paused(sk_res.get("error") or "Skill stopped. Check the app before continuing.")
+
+            planner = self._planner_provider()
+            if planner is None:
+                return await paused("No vision planner available. You can teach this task locally.")
 
             for step in range(1, cap + 1):
                 # Drain any mid-flight steering from the user.
@@ -193,7 +205,7 @@ class AutonomousExecutor:
                     "Choose the single NEXT atomic action as strict JSON:\n"
                     '- {"action":"open_app","name":"WhatsApp"}\n'
                     '- {"action":"click_element","id":12,"intent":"Voice call","modifiers":[]}\n'
-                    '- {"action":"click_text","query":"Rahul","button":"left","occurrence":"last","modifiers":[]}\n'
+                    '- {"action":"click_text","query":"Rahul","button":"left","occurrence":"unique","modifiers":[]}\n'
                     '- {"action":"type_into_element","id":3,"text":"Rahul","clear_first":true,"press_enter":true}\n'
                     '- {"action":"click_zoom","x":500,"y":500,"target":"Voice call icon"}\n'
                     '- {"action":"hotkey","keys":["ctrl","l"]}\n'
@@ -206,7 +218,7 @@ class AutonomousExecutor:
                     "Rules: Prefer `click_element` / `type_into_element` using UIA `[id]`, or `click_text` for visible lines/messages. "
                     "Before typing/editing into a conversation, tab, or doc, verify the active window title and top header match the target! "
                     "Match Indian/Hindi/Hinglish names phonetically against visible screen spelling (`Gurprit`=`Gurpreet`, `Harshvardan`=`Harshvardhan`). "
-                    "NEVER retry a hard-blocked element ID or coordinate."
+                    "Use first/last only if explicitly requested. Fail if a target is ambiguous. Never repeat an uncertain action. Require observable evidence before done."
                 )
 
                 raw_chunks: list[str] = []
@@ -222,10 +234,13 @@ class AutonomousExecutor:
                 raw_reply = "".join(raw_chunks)
                 plan = _extract_json_obj(raw_reply)
                 if not plan:
-                    history.append(f"Step {step}: unparseable planner output")
-                    continue
+                    return await paused("I couldn't interpret the next step.")
 
                 act = str(plan.get("action") or "").strip().lower()
+                if any(type(plan[k]) is not bool for k in ("press_enter", "clear_first") if k in plan):
+                    return await paused("Invalid typing options.")
+                if act in ("click_element", "type_into_element") and type(plan.get("id")) is not int:
+                    return await paused("Missing control identifier.")
                 if act == "done":
                     summary = str(plan.get("summary") or clean_goal)
                     if self.memory and getattr(self.s, "mode", "") == "drive" and hasattr(self.memory, "get_learned_skill"):
@@ -269,6 +284,10 @@ class AutonomousExecutor:
                     if approved is not True:
                         return {"ok": False, "error": "cancelled by user confirmation", "steps": step, "history": history}
 
+                if act not in ("wait", "open_app") and (manifest or {}).get("hwnd") and self.agent.shell.available:
+                    status = await self.agent.shell.native("status")
+                    if status.get("hwnd") != manifest["hwnd"]:
+                        return await paused("The active window changed while planning.")
                 if act not in ("click_element", "type_into_element", "hotkey", "type_text"):
                     trace.valid = False
                 if act == "open_app":
@@ -276,6 +295,8 @@ class AutonomousExecutor:
                     await self._set_ticker(last_app.title(), f"Focusing window...")
                     res = await self.agent.tool_open_app(name=name)
                     last_app = name or last_app
+                    if uncertain(res):
+                        return await paused(res.get("error") or res.get("reason") or f"Could not verify {act}")
                     history.append(f"Step {step}: open_app({name!r}) -> ok={res.get('ok')}")
                     continue
 
@@ -284,8 +305,7 @@ class AutonomousExecutor:
                     intent = str(plan.get("intent") or f"#{eid}")
                     mods = plan.get("modifiers") or []
                     if self.attempt_log is not None and (blk := self.attempt_log.is_blocked(last_app, element_id=eid)):
-                        history.append(f"Step {step}: blocked {blk}")
-                        continue
+                        return await paused(blk)
                     await self._set_ticker(last_app.title(), f"Clicking target...")
                     res = await self.agent.tool_click_element(
                         element_id=eid,
@@ -294,16 +314,20 @@ class AutonomousExecutor:
                         modifiers=mods,
                     )
                     trace.observe(plan, manifest, res)
+                    if uncertain(res):
+                        return await paused(res.get("error") or res.get("reason") or f"Could not verify {act}")
                     history.append(f"Step {step}: click_element(#{eid}, {intent!r}) -> {res.get('outcome', res.get('ok'))}")
                     continue
 
                 if act == "click_text":
                     q = str(plan.get("query") or "")
                     btn = str(plan.get("button") or "left")
-                    occ = str(plan.get("occurrence") or "last")
+                    occ = str(plan.get("occurrence") or "unique")
                     mods = plan.get("modifiers") or []
                     await self._set_ticker(last_app.title(), f"Clicking target...")
                     res = await self.agent.tool_click_text(query=q, button=btn, occurrence=occ, modifiers=mods)
+                    if uncertain(res):
+                        return await paused(res.get("error") or res.get("reason") or f"Could not verify {act}")
                     history.append(f"Step {step}: click_text({q!r}, button={btn}) -> ok={res.get('ok')}")
                     continue
 
@@ -312,7 +336,7 @@ class AutonomousExecutor:
                     txt = str(plan.get("text") or "")
                     clr = bool(plan.get("clear_first", False))
                     ent = bool(plan.get("press_enter", False))
-                    await self._set_ticker(last_app.title(), f'Typing "{txt[:24]}"')
+                    await self._set_ticker(last_app.title(), "Typing…")
                     res = await self.agent.tool_type_into_element(
                         element_id=eid,
                         text=txt,
@@ -330,15 +354,20 @@ class AutonomousExecutor:
                             outcome="OK" if res.get("ok") else "ERROR",
                         )
                     trace.observe(plan, manifest, res)
+                    if uncertain(res):
+                        return await paused(res.get("error") or res.get("reason") or f"Could not verify {act}")
                     history.append(f"Step {step}: type_into_element(#{eid}, {txt[:20]!r}) -> ok={res.get('ok')}")
                     continue
 
                 if act == "click_zoom":
-                    tx = float(plan.get("x") or 500)
-                    ty = float(plan.get("y") or 500)
-                    t_desc = str(plan.get("target") or "target")
+                    tx, ty = plan.get("x"), plan.get("y")
+                    t_desc = str(plan.get("target") or "").strip()
+                    if not t_desc or not all(type(v) in (int, float) and 0 <= v <= 1000 for v in (tx, ty)):
+                        return await paused("Missing or invalid target location.")
                     await self._set_ticker(last_app.title(), f"Clicking {t_desc}")
                     res = await self.agent._click_via_zoom(tx, ty, t_desc, app_id=last_app, pre_manifest=manifest)
+                    if uncertain(res):
+                        return await paused(res.get("error") or res.get("reason") or f"Could not verify {act}")
                     history.append(f"Step {step}: click_zoom({t_desc!r}) -> ok={res.get('ok')}")
                     continue
 
@@ -347,6 +376,8 @@ class AutonomousExecutor:
                     await self._set_ticker(last_app.title(), "+".join(str(k) for k in keys))
                     res = await self.agent.tool_hotkey(keys=keys)
                     trace.observe(plan, manifest, res)
+                    if uncertain(res):
+                        return await paused(res.get("error") or res.get("reason") or f"Could not verify {act}")
                     history.append(f"Step {step}: hotkey({keys}) -> ok={res.get('ok')}")
                     continue
 
@@ -357,11 +388,12 @@ class AutonomousExecutor:
                     if exp_ctx:
                         ok_ctx, ctx_detail = await self.agent.verify_active_context(exp_ctx)
                         if not ok_ctx:
-                            history.append(f"Step {step}: context mismatch ({ctx_detail}); re-grounding before typing")
-                            continue
-                    await self._set_ticker(last_app.title(), f'Typing "{txt[:24]}"')
+                            return await paused(f"Check the active window before typing. {ctx_detail}")
+                    await self._set_ticker(last_app.title(), "Typing…")
                     res = await self.agent.tool_type_text(text=txt, press_enter=ent)
                     trace.observe(plan, manifest, res)
+                    if uncertain(res):
+                        return await paused(res.get("error") or res.get("reason") or f"Could not verify {act}")
                     history.append(f"Step {step}: type_text({txt[:20]!r}) -> ok={res.get('ok')}")
                     continue
 
@@ -370,6 +402,8 @@ class AutonomousExecutor:
                     sdir = str(plan.get("direction") or "down")
                     await self._set_ticker(last_app.title(), f"Navigating to {sgoal[:24]}")
                     res = await self.agent.tool_navigate_to_target(goal=sgoal, direction=sdir)
+                    if uncertain(res):
+                        return await paused(res.get("error") or res.get("reason") or f"Could not verify {act}")
                     history.append(f"Step {step}: {act}({sgoal!r}) -> found={res.get('found')} via={res.get('via', '')}")
                     continue
 
@@ -379,7 +413,7 @@ class AutonomousExecutor:
                     history.append(f"Step {step}: wait {ms}ms")
                     continue
 
-                history.append(f"Step {step}: unknown action {act!r}")
+                return await paused("Unknown action. Please show me the next step.")
 
             return {"ok": False, "error": f"reached max autonomous steps ({cap})", "steps": cap, "history": history}
         finally:

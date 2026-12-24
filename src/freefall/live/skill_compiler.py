@@ -148,8 +148,30 @@ def extract(trigger, text):
     return None if text else params
 
 
+_INTRO = re.compile(r"^(?:(?:(?:hey )?airfall|please|can you|could you|would you|kindly)[, ]+)+", re.I)
+_NEGATIVE = re.compile(r"\b(?:no|never|not|don['’]?t|stop|cancel|except|instead|without|avoid)\b", re.I)
+_ORDINAL = {word: str(i) for i, word in enumerate(
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split(), 1
+)}
+
+
+def command_key(text):
+    """Allow a small grammar of equivalent navigation requests. Keep every app and argument."""
+    value = _INTRO.sub("", text).casefold().rstrip(".!?")
+    value = re.sub(r",? please$", "", value)
+    m = re.fullmatch(r"(?:go to|jump to|show(?: me)?|navigate to|open) (?:the )?"
+                     r"(?:(slide|page|tab|sheet) (?:number )?(\d+)|([a-z]+) (slide|page|tab|sheet))", value)
+    if m and (m[2] or m[3] in _ORDINAL):
+        return f"go to {m[1] or m[4]} {m[2] or _ORDINAL[m[3]]}"
+    return value
+
+
 def match(skills, text, app):
-    text = " ".join(text.split())
+    text = text.strip()
+    if not text or _NEGATIVE.search(text) or "\n" in text or "\r" in text:
+        return None
+    clean = _INTRO.sub("", text)
+    key = command_key(" ".join(text.split()))
     ranked = {}
     for sk in skills:
         if sk["compile_version"] != VERSION or sk["app_process"] not in ("desktop", app):
@@ -158,16 +180,25 @@ def match(skills, text, app):
             params = extract(trigger, text)
             score = 1
             if params is None:
-                a, b = text.casefold().strip(".!?"), trigger.casefold()
+                params = extract(trigger, clean)
+                score = 0.99
+            if params is None:
+                a, b = key, command_key(trigger)
+                if not a or not b:
+                    continue
                 if (
                     PARAM.search(trigger)
                     or len(a.split()) != len(b.split())
                     or re.findall(r"\d+", a) != re.findall(r"\d+", b)
                 ):
                     continue
-                score = SequenceMatcher(None, a, b).ratio()
-                if score < 0.93 or (score < 1 and len(b) < 12):
-                    continue
+                if a == b:
+                    score = 0.98
+                else:
+                    score = SequenceMatcher(None, a, b).ratio()
+                    if score < 0.93 or len(b) < 12 or a.split()[0] != b.split()[0]:
+                        continue
+                    score = min(score, 0.97)
             score += 0.02 if sk["app_process"] == app else 0
             if score > ranked.get(sk["id"], (0,))[0]:
                 ranked[sk["id"]] = score, sk, params or {}
@@ -336,8 +367,8 @@ async def execute(session, skill, params, shell=None):
                         count=row["count"],
                         modifiers=row["modifiers"],
                     )
-                if not result.get("ok"):
-                    raise ValueError(f"Step {i + 1} failed")
+                if not result.get("ok") or result.get("verified") is False:
+                    raise ValueError(f"Step {i + 1} could not be verified. Check the app before continuing.")
             if patch:
                 # A successful SetValue must also be visible on the rebound control.
                 if op == "uia_set_value":
@@ -359,7 +390,7 @@ class Recorder:
         self.valid = True
 
     def observe(self, plan, manifest, result):
-        if not result.get("ok"):
+        if not result.get("ok") or result.get("verified") is False or result.get("outcome", "OK") != "OK":
             self.valid = False
             return
         act = plan["action"]

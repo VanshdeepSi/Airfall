@@ -190,7 +190,7 @@ class AttemptLog:
             hotkey=normalize_hotkey(hotkey),
         )
         self.entries.append(entry)
-        if entry.outcome in {"NO_CHANGE", "WRONG_TARGET", "REJECTED"}:
+        if entry.outcome in {"NO_CHANGE", "UNVERIFIED", "WRONG_TARGET", "REJECTED"}:
             what = f"element #{element_id}" if element_id is not None else f"coords {coords}"
             note = f"In {entry.app_id}: DO NOT repeat `{action}` on {what}"
             if target_label:
@@ -243,7 +243,7 @@ class AttemptLog:
         """Return a block reason string if identical target already failed/was rejected."""
         norm = _norm_app(app_id)
         for entry in reversed(self.entries):
-            if entry.app_id != norm or entry.outcome not in {"NO_CHANGE", "WRONG_TARGET", "REJECTED"}:
+            if entry.app_id != norm or entry.outcome not in {"NO_CHANGE", "UNVERIFIED", "WRONG_TARGET", "REJECTED"}:
                 continue
             if element_id is not None and entry.element_id == element_id:
                 return f"blocked_retry: element #{element_id} failed earlier ({entry.outcome}: {entry.user_feedback or entry.target_label})"
@@ -304,6 +304,12 @@ class MemoryStore:
                     created_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_corrections_app ON learned_corrections(app_id);
+
+                CREATE TABLE IF NOT EXISTS reference_guides (
+                    name TEXT PRIMARY KEY,
+                    body TEXT NOT NULL,
+                    saved_at REAL NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS user_preferences (
                     key TEXT PRIMARY KEY,
@@ -1005,8 +1011,29 @@ class MemoryStore:
             self._conn.commit()
             return cur.rowcount > 0
 
+    def save_guide(self, name: str, body: str) -> bool:
+        """Reference text stays outside the agent prompt and executable skill tables."""
+        with self._lock, self._conn:
+            return self._conn.execute(
+                "INSERT OR IGNORE INTO reference_guides VALUES (?, ?, ?)", (name, body, time.time())
+            ).rowcount == 1
+
+    def guide(self, name: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT body FROM reference_guides WHERE name=?", (name,)).fetchone()
+            return row[0] if row else None
+
+    def guide_names(self) -> list[str]:
+        with self._lock:
+            return [r[0] for r in self._conn.execute("SELECT name FROM reference_guides ORDER BY saved_at DESC")]
+
+    def forget_guide(self, name: str) -> bool:
+        with self._lock, self._conn:
+            return self._conn.execute("DELETE FROM reference_guides WHERE name=?", (name,)).rowcount == 1
+
     def clear_all(self) -> None:
         with self._lock:
+            self._conn.execute("DELETE FROM reference_guides")
             self._conn.execute("DELETE FROM app_playbooks")
             self._conn.execute("DELETE FROM learned_corrections")
             self._conn.execute("DELETE FROM mistake_rules")

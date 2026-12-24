@@ -755,7 +755,11 @@
   #rewind-recent { max-width:140px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px }
   #rewind-range { width:78px;margin:0 2px;accent-color:var(--ok);cursor:pointer }
   #rewind-steps { min-width:58px;font-variant-numeric:tabular-nums }
-  #tx-list { overflow:auto;max-height:310px;scrollbar-width:thin;overscroll-behavior:contain }
+  #learn-strip { display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 0 3px }
+  #learn-strip .muted { margin-right:auto;font-size:12px }
+  #learn-strip .btn { height:27px;padding:0 9px }
+  #learn-tip { color:var(--ink-2);font-size:12px;line-height:1.5;margin:5px 0 }
+  #tx-list { overflow:auto;max-height:260px;scrollbar-width:thin;overscroll-behavior:contain }
   .tx-row { padding:11px 5px;line-height:1.55 }
   .tx-text { overflow-wrap:anywhere;user-select:text }
   .tx-role { color:var(--ok);font-weight:600 }
@@ -901,6 +905,16 @@
         <button class="btn ghost" id="rewind-steps">1 step</button>
        </div>
       </div>
+      <div id="learn-strip" role="group" aria-label="Learn and look up">
+        <span class="muted" id="learn-title">Learn and look up</span>
+        <button class="btn" id="learn-demo" title="Record your steps as a local skill">Teach</button>
+        <button class="btn" data-reference="web">Web</button>
+        <button class="btn" data-reference="image">Image</button>
+        <button class="btn" data-reference="video">YouTube</button>
+        <button class="btn" data-reference="guide">Saved guides</button>
+        <button class="btn hidden" id="save-guide" data-reference="save-guide">Save guide</button>
+      </div>
+      <div class="hidden" id="learn-tip" role="status"></div>
       <div id="tx-list" role="log" aria-label="Transcript"></div>
     </div>
 
@@ -1262,6 +1276,8 @@ const post = (obj) => {
 let snap = null;
 let drawerOpen = false;
 let activePane = "transcript";
+let demoSuggestion = "";
+let previousPause = "";
 let settingsDirty = false;
 let onboardingDismissed = false;
 let autoOpenedOnboard = false;
@@ -1728,6 +1744,7 @@ function render(s) {
   const msgEl = $("ticker-msg");
   const actEl = $("ticker-actions");
   actEl.innerHTML = "";
+  msgEl.title = "";
   ticker.className = "ticker";
 
   const steps = Array.isArray(s.recent_steps) ? s.recent_steps : [];
@@ -1739,7 +1756,7 @@ function render(s) {
     doneBtn.className = "btn primary";
     doneBtn.textContent = "Done";
     doneBtn.onclick = () => {
-      const name = window.prompt("Save this learned skill as:", "");
+      const name = window.prompt("Name this local skill", demoSuggestion);
       if (name && name.trim()) post({ type: "demo_stop", name: name.trim(), save: true });
       else post({ type: "demo_cancel" });
     };
@@ -1750,6 +1767,7 @@ function render(s) {
     actEl.append(doneBtn, cancelBtn);
   } else if (s.confirm) {
     ticker.classList.add("warn");
+    msgEl.title = s.confirm.summary;
     msgEl.innerHTML = `<span class="crumb-cur">Confirm:</span> ${escHtml(s.confirm.summary)}`;
     const allow = document.createElement("button");
     allow.className = "btn primary";
@@ -1846,6 +1864,16 @@ function render(s) {
   if (s.answer && (!rows.length || rows[rows.length - 1].text !== s.answer)) {
     rows.push({ role: "agent", text: s.answer, is_final: true });
   }
+  const latest = rows[rows.length - 1] || {};
+  const paused = s.brain_note || (latest.role === "error" || /^Paused ·/.test(latest.text || "") ? latest.text : "");
+  $("learn-title").textContent = paused ? "Need a hand?" : "Learn and look up";
+  $("learn-demo").disabled = !!s.demo_recording;
+  $("save-guide").classList.toggle("hidden", !/^Reference only ·/.test(latest.text || ""));
+  if (paused && previousPause !== paused) {
+    $("learn-tip").textContent = "Show Airfall the steps with Teach, or choose a reference to check first.";
+    $("learn-tip").classList.remove("hidden");
+  }
+  previousPause = paused;
   const readyOnly = rows.length > 0 && rows.every(r => r.role === "system" && r.text === "Engine ready.");
   const showStarter = !rows.length || readyOnly;
   const serialized = JSON.stringify(showStarter ? [curMode, readyOnly] : rows);
@@ -2010,6 +2038,9 @@ $("cmd-input").addEventListener("keydown", (e) => {
     e.preventDefault();
     const val = $("cmd-input").value.trim();
     if (val) {
+      if (!val.startsWith("/")) demoSuggestion = val.slice(0, 100);
+      $("learn-tip").classList.add("hidden");
+      if (val.startsWith("/")) setDrawer(true, "transcript");
       post({ type: "send_text", text: val });
       $("cmd-input").value = "";
     }
@@ -2065,12 +2096,36 @@ $("xray-btn").onclick = () => post({type:"send_text",text:"Toggle X-Ray"});
 $("lasso-btn").onclick = () => post({type:"lasso"});
 $("mem-refresh-btn").onclick = () => post({ type: "memory_refresh" });
 $("mem-clear-btn").onclick = () => post({ type: "memory_clear" });
+$("learn-demo").onclick = () => {
+  if (!snap || snap.demo_recording) return;
+  const task = [...(snap.transcripts || [])].reverse().find(r => r.role === "user" && !r.text.startsWith("/"));
+  demoSuggestion = previousPause && task ? task.text.slice(0, 100) : "";
+  setDrawer(false);
+  post({type:"demo_start"});
+};
+const referenceTips = {
+  web: "Enter a question. Gemini can search the web and return sources.",
+  image: "Use Lasso to select an image, then enter a question. Only your selection goes with the question.",
+  video: "Paste a public YouTube link followed by your question. Gemini will look for the relevant steps.",
+  guide: "Press Enter to list saved guides, or type a guide name to open it locally.",
+  "save-guide": "Name this guide to keep a local copy. It can’t run actions."
+};
+document.querySelectorAll("[data-reference]").forEach(btn => btn.onclick = () => {
+  const kind = btn.dataset.reference;
+  const input = $("cmd-input");
+  const draft = input.value.replace(/^\/(?:web|video|image|guide|save-guide)\s*/, "");
+  input.value = "/" + kind + " " + (["image","web"].includes(kind) ? draft : "");
+  $("learn-tip").textContent = referenceTips[kind];
+  $("learn-tip").classList.remove("hidden");
+  input.focus();
+});
 $("teach-btn").onclick = () => {
   if (snap && snap.demo_recording) {
-    const name = window.prompt("Save this learned skill as:", "");
+    const name = window.prompt("Name this local skill", demoSuggestion);
     if (name && name.trim()) post({ type: "demo_stop", name: name.trim(), save: true });
     else post({ type: "demo_cancel" });
   } else {
+    demoSuggestion = "";
     post({ type: "demo_start" });
   }
 };

@@ -137,6 +137,41 @@ class GeminiProvider:
             self.thinking = thinking
         self.timing = StreamTiming()
 
+    async def reference(self, messages: list[Message], video: str = "") -> tuple[str, list[str]]:
+        """One explicit lookup. Never attach the live screen, tools for acting, or conversation history."""
+        from urllib.parse import urlsplit
+
+        from ._http import client
+
+        if not self._key:
+            raise ProviderError("Missing Gemini key")
+        payload = build_payload(messages, (), 2048, self.thinking)
+        if video:
+            payload["contents"][-1]["parts"].insert(0, {"fileData": {"fileUri": video}})
+        else:
+            payload["tools"] = [{"google_search": {}}]
+        response = await client(self.base_url).post(
+            f"{self.base_url}/models/{self.model}:generateContent",
+            headers={"x-goog-api-key": self._key}, json=payload, timeout=55,
+        )
+        if response.status_code != 200:
+            raise ProviderError(f"Reference request failed ({response.status_code})")
+        candidate = response.json()["candidates"][0]
+        if candidate.get("finishReason") != "STOP":
+            raise ProviderError("Incomplete reference response")
+        answer = "".join(
+            p.get("text", "") for p in candidate["content"]["parts"] if not p.get("thought")
+        ).strip()
+        sources = [video] if video else []
+        for chunk in candidate.get("groundingMetadata", {}).get("groundingChunks", []):
+            uri = chunk.get("web", {}).get("uri", "")
+            if (uri.startswith("https://") and urlsplit(uri).hostname and not any(c.isspace() for c in uri)
+                    and uri not in sources and len(uri) <= 2048):
+                sources.append(uri)
+        if not answer or not sources:
+            raise ProviderError("Missing reference evidence")
+        return answer, sources[:3]
+
     async def stream(
         self,
         messages: list[Message],

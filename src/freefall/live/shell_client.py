@@ -227,7 +227,7 @@ class ShellClient:
                 "clear_first": bool(clear_first),
                 "press_enter": bool(press_enter),
             },
-            5.5,
+            21.0,
         )
 
     async def uia_scroll(
