@@ -33,7 +33,7 @@ const LANG_PHRASES: Record<string, { display: string; speak: string; langTag: st
 };
 
 export function initVoiceAndClosing(): void {
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  const paused = () => document.documentElement.classList.contains('motion-paused');
 
   // 1. Voice Preview Player (Static MP3 + Web Audio AnalyserNode + speechSynthesis Fallback)
   const canvas = document.getElementById('ribbon-canvas') as HTMLCanvasElement | null;
@@ -128,7 +128,10 @@ export function initVoiceAndClosing(): void {
     }
   }
 
+  const film = document.querySelector<HTMLVideoElement>('#film')
+  film?.addEventListener('play', () => { if (isPlaying) stopVoicePreview() })
   async function playVoicePreview(): Promise<void> {
+    film?.pause()
     stopVoicePreview();
     const src = `./audio/voices/${curVoice}-${curLang}.mp3`;
     const audio = new Audio(src);
@@ -171,7 +174,7 @@ export function initVoiceAndClosing(): void {
     }
 
     try {
-      await audio.play();
+      if (currentAudio === audio) await audio.play();
     } catch {
       if (currentAudio === audio) {
         currentAudio = null;
@@ -195,7 +198,7 @@ export function initVoiceAndClosing(): void {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
-    window.addEventListener('resize', () => { resize(); if (reduced) draw() }, { passive: true });
+    window.addEventListener('resize', () => { resize(); if (paused()) draw() }, { passive: true });
 
     canvas.addEventListener('pointerenter', () => {
       pointerBoost = 1.25;
@@ -228,7 +231,7 @@ export function initVoiceAndClosing(): void {
       }
       liveEnergy += (targetEnergy - liveEnergy) * 0.16;
 
-      if (!reduced) {
+      if (!paused()) {
         const speedBoost = isPlaying ? 1.45 : 0.72;
         phase += p.speed * speedBoost;
       }
@@ -260,15 +263,16 @@ export function initVoiceAndClosing(): void {
         }
         ctx.stroke();
       }
-      if (!reduced) frame = requestAnimationFrame(draw);
+      if (!paused()) frame = requestAnimationFrame(draw);
     };
-    if (reduced) draw()
-    else {
-      new IntersectionObserver(entries => {
-        visible = entries[0].isIntersecting
-        if (visible && !frame) frame = requestAnimationFrame(draw)
-      }).observe(canvas)
+    const requestDraw = () => {
+      if (visible && !frame) frame = requestAnimationFrame(draw)
     }
+    window.addEventListener('airfall-motion', requestDraw)
+    new IntersectionObserver(entries => {
+      visible = entries[0].isIntersecting
+      requestDraw()
+    }).observe(canvas)
   }
 
   document.querySelectorAll<HTMLButtonElement>('[data-vname]').forEach((b) => {

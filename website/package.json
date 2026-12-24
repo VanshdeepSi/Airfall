@@ -1,12 +1,13 @@
 {
   "name": "airfall-launch-site",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node smoke.mjs"
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.1",
@@ -14,6 +15,7 @@
     "gsap": "^3.12.7"
   },
   "devDependencies": {
+    "playwright-core": "1.66.1",
     "typescript": "^5.7.3",
     "vite": "^6.0.11"
   }

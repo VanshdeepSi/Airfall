@@ -784,7 +784,7 @@ fn init_webview(
     }
     .map_err(|e| format!("WebMessageReceived: {e}"))?;
 
-    let html_w = HSTRING::from(UI_HTML);
+    let html_w = HSTRING::from(UI_HTML.replace("{{APP_VERSION}}", env!("CARGO_PKG_VERSION")));
     unsafe { webview.NavigateToString(&html_w) }.map_err(|e| format!("NavigateToString: {e}"))?;
 
     *webview_slot.borrow_mut() = Some(webview);

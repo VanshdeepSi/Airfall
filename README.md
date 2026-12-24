@@ -1,10 +1,22 @@
-# Airfall 2.0 for Windows
+# Airfall for Windows
 
-[![Airfall. Point. Speak. Done.](./docs/og-image.png)](https://vanshdeepsi.github.io/Airfall/)
+[![Airfall uses your Windows apps by voice or text. Watch it work in Excel.](./docs/og-image.png)](https://vanshdeepsi.github.io/Airfall/#demo)
 
-[Download v2.0.0](https://github.com/VanshdeepSi/Airfall/releases/tag/v2.0.0) · [Try interactive previews](https://vanshdeepsi.github.io/Airfall/) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
+[Download v2.0.1](https://github.com/VanshdeepSi/Airfall/releases/latest) · [Watch the 24-second demo](https://vanshdeepsi.github.io/Airfall/#demo) · [Try the playground](https://vanshdeepsi.github.io/Airfall/#sandbox) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
 
-Airfall is a voice and screen assistant for Windows 10 and 11 x64. Type a task in the floating capsule or talk to it while you work. Start in **Guide** to see the next target, then choose **Drive** when you want Airfall to take action.
+Airfall is an AI assistant for Windows 10 and 11 x64. Tell it what you need by voice or text. **Drive** can open an app, click controls and enter data. **Guide** highlights the next step so you can do it yourself.
+
+## See it work in Excel
+
+In this [captioned screen recording](https://vanshdeepsi.github.io/Airfall/airfall-in-excel.mp4), Airfall enters Friday’s 96 orders, adds up the week and creates a chart. The three routines were saved in advance for this sample worksheet. The recording shows the actual app and worksheet, cropped and edited for readability.
+
+| Time | Typed command | Result |
+| --- | --- | --- |
+| 0:00 | Log 96 orders | After approval, Friday’s cell contains 96. |
+| 0:08 | Total the week | Excel adds the five daily counts and shows 416. |
+| 0:15 | Chart the week | Airfall selects just the daily rows and creates a column chart. |
+
+To save your own routine, open **Memory → Teach**, demonstrate the task and give it a name. Return to the same app and starting position, select Drive, then type the name. These three compiled runs used no model tokens. New requests and live speech can incur provider charges.
 
 ## Install and connect
 
@@ -12,7 +24,7 @@ Airfall is a voice and screen assistant for Windows 10 and 11 x64. Type a task i
 2. Compare the download with `SHA256SUMS.txt` using `Get-FileHash -Algorithm SHA256 <download>`. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if Windows lacks it.
 3. Open **Voice & Models**. Verify your own Gemini, OpenAI, Anthropic or OpenRouter key, or connect a local Ollama endpoint. Choose a vision-capable model for screen tasks. Providers determine availability and pricing.
 4. Select your microphone and press **Ctrl + Shift + K** for Live Voice. Gemini uses `gemini-4-live`. The local voice bridge uses Windows speech recognition for compatible providers. Install the language packs you need for recognition and OCR.
-5. Try “Walk me through exporting this report” in Guide. **Stop** or **Esc twice** cancels active work and clears overlays. Exit through **Close Airfall** in the system tray.
+5. Open the Transcript drawer and choose an example. Edit the request, then press Enter. Try “Open Calculator” in Drive or “Walk me through exporting this report” in Guide. **Stop** or **Esc twice** cancels active work and clears overlays. Exit through **Close Airfall** in the system tray.
 
 ## What you can do
 
@@ -76,11 +88,14 @@ pytest -q
 Push-Location website
 npm ci
 npm run build
+npm test
 Pop-Location
 ```
 
+The website smoke tests use the installed Chrome browser. Set `$env:BROWSER_CHANNEL="msedge"` to use Edge instead.
+
 The WebView2 capsule lives in `clients/windows-app/src/ui.html`. The Win32, UI Automation and Direct2D modules live under `clients/windows/src/win/`. The Python WebSocket brain, Live tools and SQLite store live under `src/freefall/`. The website builds from `website/` into `docs/`.
 
-Use `scripts/package-release.ps1` with `-PythonDir` pointing to a complete standalone Python distribution with the project and voice dependencies installed. For an installer, use Inno Setup 6 and `scripts/build-installer.ps1 -Version 2.0.0 -PythonDir <runtime>`. Test the staged app with `Airfall.exe --self-test`.
+Use `scripts/package-release.ps1` with `-PythonDir` pointing to a complete standalone Python distribution with the project and voice dependencies installed. For an installer, use Inno Setup 6 and `scripts/build-installer.ps1 -Version 2.0.1 -PythonDir <runtime>`. Test the staged app with `Airfall.exe --self-test`.
 
 See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md).

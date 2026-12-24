@@ -1,5 +1,11 @@
 export function initModeSandbox(): void {
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  const paused = () => document.documentElement.classList.contains('motion-paused');
+  let springFrame = 0;
+  const timers = new Set<number>();
+  function schedule(fn: () => void, delay: number) {
+    const id = window.setTimeout(() => { timers.delete(id); fn() }, paused() ? 0 : delay);
+    timers.add(id);
+  }
   const stage = document.getElementById('sandbox-stage');
   const win = document.getElementById('sb-window');
   const winTitle = document.getElementById('sb-win-title');
@@ -38,6 +44,12 @@ export function initModeSandbox(): void {
   window.addEventListener('resize', sizeCanvas, { passive: true });
 
   function resetVisuals(): void {
+    timers.forEach(id => clearTimeout(id));
+    timers.clear();
+    trail.length = 0;
+    if (trailCanvas) trailCtx?.clearRect(0, 0, trailCanvas.width, trailCanvas.height);
+    cancelAnimationFrame(springFrame);
+    springFrame = 0;
     contextMenu?.classList.add('hidden');
     filesWrap?.querySelectorAll('.sb-file').forEach((f) => f.classList.remove('selected'));
     if (winTitle) winTitle.textContent = 'Files — Project Deliverables';
@@ -49,6 +61,7 @@ export function initModeSandbox(): void {
     mode = next;
     document.querySelectorAll<HTMLButtonElement>('[data-sb-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.sbMode === next);
+      b.setAttribute('aria-selected', String(b.dataset.sbMode === next));
     });
     if (hint) hint.textContent = HINTS[next];
     driveCtrl?.classList.toggle('hidden', next !== 'drive');
@@ -58,6 +71,7 @@ export function initModeSandbox(): void {
     resetVisuals();
     if (next === 'watch') {
       tracker?.classList.add('visible');
+      stepSpring();
       if (trackerTag) trackerTag.textContent = 'Watch';
     }
     if (next !== 'dry') {
@@ -92,14 +106,14 @@ export function initModeSandbox(): void {
           cursor.style.transform = `translate3d(${(rr.left - wr.left + rr.width * 0.65).toFixed(0)}px, ${(rr.top - wr.top + 16).toFixed(0)}px, 0)`;
           row.classList.add('selected');
         }
-        window.setTimeout(() => {
+        schedule(() => {
           contextMenu?.classList.remove('hidden');
           if (coords) coords.textContent = 'Right-Click Menu Open';
         }, 320);
       } else if (task === 'multiselect') {
         const rows = [...(filesWrap?.querySelectorAll<HTMLElement>('.sb-file') ?? [])];
         rows.forEach((row, idx) => {
-          window.setTimeout(() => {
+          schedule(() => {
             row.classList.add('selected');
             const rr = row.getBoundingClientRect();
             cursor.style.transform = `translate3d(${(rr.left - wr.left + 120).toFixed(0)}px, ${(rr.top - wr.top + 14).toFixed(0)}px, 0)`;
@@ -158,14 +172,19 @@ export function initModeSandbox(): void {
       if (trackerTag) trackerTag.textContent = `X ${Math.round(tx)}, Y ${Math.round(ty)}`;
       if (coords) coords.textContent = `Tracking ${Math.round(tx)}, ${Math.round(ty)}`;
     }
+    if (!springFrame) stepSpring();
   });
 
   function stepSpring(): void {
+    springFrame = 0;
     if (mode === 'watch' || mode === 'guide') {
       vx = (vx + (tx - sx) * 0.16) * 0.74;
       vy = (vy + (ty - sy) * 0.16) * 0.74;
-      sx += vx;
-      sy += vy;
+      const moving = !paused() && Math.abs(tx - sx) + Math.abs(ty - sy) + Math.abs(vx) + Math.abs(vy) > .2;
+      sx = moving ? sx + vx : tx;
+      sy = moving ? sy + vy : ty;
+      if (moving) springFrame = requestAnimationFrame(stepSpring);
+      else { vx = vy = 0; trail.length = 0; }
       if (tracker) {
         tracker.style.left = `${sx.toFixed(1)}px`;
         tracker.style.top = `${sy.toFixed(1)}px`;
@@ -187,9 +206,7 @@ export function initModeSandbox(): void {
         }
       }
     }
-    if (!reduced) requestAnimationFrame(stepSpring);
   }
-  if (!reduced) requestAnimationFrame(stepSpring);
 
   win?.addEventListener('click', (ev) => {
     if (mode !== 'dry' || dryPoints.length >= 3 || !dryMarkersWrap) return;
@@ -211,7 +228,7 @@ export function initModeSandbox(): void {
     const pins = [...dryMarkersWrap.querySelectorAll<HTMLElement>('.dry-pin')];
     cursor.style.opacity = '1';
     dryPoints.forEach((pt, idx) => {
-      window.setTimeout(() => {
+      schedule(() => {
         pins[idx]?.classList.add('running');
         cursor.style.transform = `translate3d(${pt.x.toFixed(0)}px, ${pt.y.toFixed(0)}px, 0)`;
         if (coords) coords.textContent = `Running step ${idx + 1}/${dryPoints.length}`;

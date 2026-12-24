@@ -1,3 +1,12 @@
+# Airfall v2.0.1
+
+December 24, 2026 · Windows 10 and 11 x64
+
+- **Getting started** keeps example requests visible after the engine connects. Each mode explains what it does. Select an example to edit it, then press Enter to run it.
+- **Desktop** makes the selected mode easier to see and displays the installed version in About.
+- **[Watch Airfall work in Excel](https://vanshdeepsi.github.io/Airfall/#demo)** shows three saved routines in 24 seconds. The edited screen recording includes captions, chapter controls, a transcript and an MP4 download.
+- **Website** introduces an animated spreadsheet, scrolling examples, a motion toggle and reduced-motion support.
+
 # Airfall v2.0.0
 
 Released December 24, 2026 for Windows 10 and 11 x64.

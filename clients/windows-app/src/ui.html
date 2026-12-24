@@ -735,7 +735,9 @@
   .seg,.btn,.icon-btn { border-radius:9px }
   .seg { background:#0c0e10;height:30px }
   .seg button { height:24px;border-radius:6px;padding:0 8px;font-weight:550 }
-  .seg button.active { color:#f8faf9;background:#30353a;box-shadow:inset 0 0 0 1px #ffffff0e }
+  .seg button.active { color:#b7f4dc;background:#18342d;box-shadow:inset 0 0 0 1px #89e8be2a }
+  .cmd-input:focus { box-shadow:0 1px #85dfbe66 }
+  .cmd-input::placeholder { color:#b0b9bf }
   .btn { font-size:11.5px;height:28px;color:#d1d6db;justify-content:center }
   .btn[aria-pressed=true],.btn.live-on { color:#b3f6db;background:#19352e;border-color:#447761 }
   .btn:disabled { cursor:default;opacity:.55 }
@@ -758,7 +760,10 @@
   .tx-text { overflow-wrap:anywhere;user-select:text }
   .tx-role { color:var(--ok);font-weight:600 }
   .local-badge { display:inline-flex;align-items:center;border-radius:5px;background:#17302a;color:#a0e8ca;padding:2px 6px;font:500 11px var(--font) }
-  .starter { text-align:center;padding:32px 8px 18px;color:var(--ink-2) }
+  .starter { text-align:center;padding:25px 10px 20px;color:#b5c2c8;background:radial-gradient(ellipse at top,#15332d66,transparent 77%);border-radius:14px;margin-top:10px }
+  .starter-examples .btn { height:31px;background:#182222;border-color:#33504a;color:#d6ece4 }
+  .starter-examples .btn:hover { background:#223831;border-color:var(--ok) }
+  .starter-ready { color:var(--ok);font-size:11px;margin-bottom:7px }
   .starter strong { font:600 18px "Segoe UI Variable Display",var(--font);display:block;letter-spacing:-.35px;margin-bottom:5px;color:var(--ink) }
   .starter kbd { font:11px var(--mono);color:#c6cfd5;padding:2px 5px;border-radius:5px;border:1px solid var(--line-strong) }
   .starter-examples { display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:16px }
@@ -1174,7 +1179,7 @@
           <polygon points="38.0,37.5 43.5,36 49.5,44 54,56 44.8,56" fill="#F7F6F2"/>
         </svg>
         <div>
-          <div class="about-title">Airfall v1.0</div>
+          <div class="about-title">Airfall v{{APP_VERSION}}</div>
           <div class="about-sub">Windows-native voice, vision, and screen-control agent &middot; Open-source MIT fork of Freefall</div>
         </div>
       </div>
@@ -1268,6 +1273,14 @@ const $ = (id) => document.getElementById(id);
 function escHtml(s) {
   return String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
 }
+
+// Examples only fill the input. Enter remains the user's decision.
+const modePrompts = {
+  drive: ["What should Airfall do?", "Airfall can click and type in your apps.", ["Open Calculator", "Translate this window in place", "Explain this chart"]],
+  guide: ["Where do you need help?", "Airfall shows you where to click.", ["Walk me through exporting a PDF", "Circle the Save button for 30 seconds"]],
+  watch: ["What should Airfall watch?", "Get a heads-up when something on screen changes.", ["Tell me when the download finishes", "Watch for a new message"]],
+  dry_run: ["Preview a task", "Review the steps before Airfall takes action.", ["Rename this file", "Sort this table by date", "Export this report as a PDF"]]
+};
 
 function normMode(m) {
   const raw = String(m || "drive").trim().toLowerCase();
@@ -1661,7 +1674,10 @@ function render(s) {
   $("ghost-btn").classList.toggle("hidden",curMode!=="drive");
   $("ghost-btn").setAttribute("aria-pressed",String(!!s.ghost_enabled));
   document.querySelectorAll("#mode-seg button").forEach((b) => {
-    b.classList.toggle("active", b.dataset.mode === curMode);
+    const selected = b.dataset.mode === curMode;
+    b.classList.toggle("active", selected);
+    b.setAttribute("aria-current", String(selected));
+    b.title = modePrompts[b.dataset.mode][1];
   });
 
   const liveBtn = $("live-btn");
@@ -1830,32 +1846,34 @@ function render(s) {
   if (s.answer && (!rows.length || rows[rows.length - 1].text !== s.answer)) {
     rows.push({ role: "agent", text: s.answer, is_final: true });
   }
-  const serialized = JSON.stringify(rows);
+  const readyOnly = rows.length > 0 && rows.every(r => r.role === "system" && r.text === "Engine ready.");
+  const showStarter = !rows.length || readyOnly;
+  const serialized = JSON.stringify(showStarter ? [curMode, readyOnly] : rows);
   if (serialized !== txList.dataset.lastRows) {
     txList.dataset.lastRows = serialized;
     const follow = txList.scrollTop + txList.clientHeight >= txList.scrollHeight - 20;
-    if (rows.length) {
-    txList.innerHTML = rows.map((r) => {
-      const roleCls = r.role === "user" ? "user" : (r.role === "system" ? "system" : (r.role === "error" ? "error" : ""));
-      const roleLbl = r.role === "user" ? "You" : (r.role === "system" ? "System" : (r.role === "error" ? "Error" : "Airfall"));
-      return `
-      <div class="tx-row ${r.is_final === false ? "interim" : ""} ${r.role === "error" ? "error" : ""}">
-        <span class="tx-role ${roleCls}">${roleLbl}</span>
-        <span class="tx-text">${escHtml(r.text)}</span>
-      </div>`;
-    }).join("");
-    if (follow) txList.scrollTop = txList.scrollHeight;
-  } else {
-    txList.innerHTML = `<div class="starter">
-      <strong>What would you like to do?</strong>
-      Type above or press <kbd>Ctrl + Shift + K</kbd> to talk. Double-tap <kbd>Esc</kbd> to stop.
-      <div class="starter-examples"><button class="btn" type="button">Translate this window in place</button>
-      <button class="btn" type="button">Circle this for 30 seconds</button>
-      <button class="btn" type="button">Explain this chart</button></div></div>`;
-    txList.querySelectorAll("button").forEach(btn => btn.onclick = () => {
-      $("cmd-input").value = btn.textContent;
-      $("cmd-input").focus();
-    });
+    if (!showStarter) {
+      txList.innerHTML = rows.map((r) => {
+        const roleCls = r.role === "user" ? "user" : (r.role === "system" ? "system" : (r.role === "error" ? "error" : ""));
+        const roleLbl = r.role === "user" ? "You" : (r.role === "system" ? "System" : (r.role === "error" ? "Error" : "Airfall"));
+        return `
+        <div class="tx-row ${r.is_final === false ? "interim" : ""} ${r.role === "error" ? "error" : ""}">
+          <span class="tx-role ${roleCls}">${roleLbl}</span>
+          <span class="tx-text">${escHtml(r.text)}</span>
+        </div>`;
+      }).join("");
+      if (follow) txList.scrollTop = txList.scrollHeight;
+    } else {
+      const [heading, hint, examples] = modePrompts[curMode];
+      txList.innerHTML = `<div class="starter">
+        ${readyOnly ? '<div class="starter-ready">Engine ready.</div>' : ""}
+        <strong>${heading}</strong>${hint}<br>
+        Type above or press <kbd>Ctrl + Shift + K</kbd> to talk. Double-tap <kbd>Esc</kbd> to stop.
+        <div class="starter-examples">${examples.map(text => `<button class="btn" type="button">${escHtml(text)}</button>`).join("")}</div></div>`;
+      txList.querySelectorAll("button").forEach(btn => btn.onclick = () => {
+        $("cmd-input").value = btn.textContent;
+        $("cmd-input").focus();
+      });
     }
   }
 

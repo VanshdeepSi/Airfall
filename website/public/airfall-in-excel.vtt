@@ -1,0 +1,34 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.250
+Soft instrumental music. Airfall sits above a sample Excel sheet.
+
+00:00:02.250 --> 00:00:04.760
+In Drive mode, the user types “Log 96 orders” in Airfall.
+
+00:00:04.760 --> 00:00:06.320
+Airfall asks permission to press Enter. The user chooses Allow.
+
+00:00:06.320 --> 00:00:08.000
+Friday’s cell now holds 96.
+
+00:00:08.000 --> 00:00:10.700
+The user types “Total the week.”
+
+00:00:10.700 --> 00:00:12.460
+Airfall types the SUM formula for cells B2 through B6 and waits for approval.
+
+00:00:12.460 --> 00:00:15.000
+Excel displays a total of 416 orders.
+
+00:00:15.000 --> 00:00:17.950
+The user types “Chart the week.”
+
+00:00:17.950 --> 00:00:19.570
+Airfall selects Monday through Friday, excluding the total.
+
+00:00:19.570 --> 00:00:22.000
+A chart appears. Thursday has the tallest bar at 113 orders.
+
+00:00:22.000 --> 00:00:24.000
+All three saved routines ran locally without a model call.

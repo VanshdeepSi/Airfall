@@ -4,64 +4,134 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#091416">
-  <title>Airfall for Windows · Point, speak, and get it done</title>
-  <meta name="description" content="Control Windows by voice. Circle what you mean, replay local skills, rewind changes, translate a window or run a task in the background.">
+  <title>Airfall for Windows · An AI assistant that uses your apps</title>
+  <meta name="description" content="Tell Airfall what to do by voice or text. Watch it enter orders, calculate a total and create a chart in Excel in a 24-second Windows recording.">
   <link rel="canonical" href="https://vanshdeepsi.github.io/Airfall/">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <meta property="og:title" content="Airfall 2.0 for Windows">
-  <meta property="og:description" content="Point at your screen. Tell Airfall what to do.">
+  <meta property="og:title" content="Airfall · Your Windows AI assistant">
+  <meta property="og:description" content="Speak or type a task and Airfall uses your Windows apps. Watch it work in Excel.">
   <meta property="og:image" content="https://vanshdeepsi.github.io/Airfall/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Airfall for Windows turning a week of orders into a chart.">
   <meta property="og:url" content="https://vanshdeepsi.github.io/Airfall/">
   <meta name="twitter:card" content="summary_large_image">
-  <script type="module" crossorigin src="./assets/index-B3SNo8aV.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-wVdNay_o.css">
+  <script type="module" crossorigin src="./assets/index-6dcGHMkl.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CiNeynT2.css">
 </head>
 <body>
-<a href="#features" class="skip">Skip to features</a>
+<a href="#demo" class="skip">Skip to the demo</a>
 <header>
   <div class="wrap nav">
     <a href="#home" class="brand"><img alt="" src="./assets/airfall-logo.svg" width="34" height="34">Airfall</a>
-    <nav aria-label="Explore"><a href="#features">Features</a><a href="#sandbox">Playground</a><a href="#voice-studio">Voices</a><a href="#faq">FAQ</a></nav>
-    <div class="nav-actions"><a href="REPO" class="github">GitHub ↗</a><a class="button small" href="#download">Get Airfall ↓</a></div>
+    <nav aria-label="Explore"><a href="#demo">Demo</a><a href="#features">Features</a><a href="#sandbox">Playground</a><a href="#voice-studio">Voices</a><a href="#faq">FAQ</a></nav>
+    <div class="nav-actions"><a href="https://github.com/VanshdeepSi/Airfall" class="github">GitHub ↗</a><a class="button small" href="#download">Get Airfall ↓</a></div>
   </div>
   <div id="progress"></div>
 </header>
 <main>
-  <section id="home">
+  <section id="home" aria-labelledby="hero-title">
     <div class="sky" aria-hidden="true"><canvas id="silk"></canvas></div>
-    <div class="intro">
-      <a class="release" href="REPO/releases/tag/v2.0.0"><i></i>Airfall 2.0 <span></span> What's new ↗</a>
-      <h1>Point. Speak. <em>Done.</em></h1>
-      <p>Give your Windows desktop a voice. Circle what you mean,<br class="wide"> tell Airfall what to do, and keep working.</p>
-      <div class="actions">
-        <a class="button primary" href="REPO/releases/latest"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M0 0h9v9H0zm11 0h9v9h-9zM0 11h9v9H0zm11 0h9v9h-9z"/></svg>Download for Windows</a>
-        <a class="button secondary" href="#features"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M3 1l11 7-11 7z"/></svg>Try the demo</a>
+    <div class="wrap hero">
+      <div class="intro">
+        <a class="release" href="https://github.com/VanshdeepSi/Airfall/releases/latest"><i></i>Airfall 2.0.1 <span></span> What's new ↗</a>
+        <h1 id="hero-title"><span>Tell your PC</span> <em>what to do.</em></h1>
+        <p>Airfall is an AI assistant for Windows. Speak or type a request and it can open apps, fill in a spreadsheet, or show you where to click.</p>
+        <div class="actions">
+          <a class="button primary" id="watch-demo" href="#demo"><svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M3 1l11 7-11 7z"/></svg>Watch the demo <span>0:24</span></a>
+          <a class="button secondary" href="https://github.com/VanshdeepSi/Airfall/releases/latest"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M0 0h9v9H0zm11 0h9v9h-9zM0 11h9v9H0zm11 0h9v9h-9z"/></svg>Download</a>
+        </div>
+        <small>Windows 10 &amp; 11 / x64 / Open source</small>
       </div>
-      <small>Windows 10 &amp; 11 &nbsp; / &nbsp; x64 &nbsp; / &nbsp; Open source</small>
+      <div class="illustration" role="img" aria-label="Animated example. Airfall enters 96 orders for Friday, totals the week at 416 and charts the five days.">
+        <div class="desktop" aria-hidden="true">
+          <div class="sheet">
+            <div class="sheet-caption"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M12 9v12"/></svg>Weekly orders<span>─ &nbsp; □ &nbsp; ×</span></div>
+            <div class="sheet-table">
+              <div>Day<b>Orders</b></div><div>Monday<b>54</b></div><div>Tuesday<b>88</b></div><div>Wednesday<b>65</b></div><div>Thursday<b>113</b></div>
+              <div>Friday<b class="cell"><span class="friday">96</span></b></div>
+              <div class="total">Total<b><span class="sum">416</span></b></div>
+            </div>
+          </div>
+          <div class="plot">
+            <div>Daily orders <span>Mon – Fri</span></div>
+            <div class="columns"><span style="--h:46%">M</span><span style="--h:76%">T</span><span style="--h:56%">W</span><span style="--h:98%">T</span><span style="--h:83%">F</span></div>
+          </div>
+          <div id="command">
+            <img alt="" src="./assets/airfall-logo.svg" width="31" height="31">
+            <span class="waves"></span><span id="utterance">Chart the week</span>
+            <span class="mode-pill">Drive</span><span class="mic"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="2" width="6" height="10" rx="3"/><path d="M4 9a6 6 0 0 0 12 0M10 15v3"/></svg></span>
+          </div>
+          <svg class="pointer" viewBox="0 0 35 42" width="35" height="42"><path d="M3 3L32 22 19 24 13 38Z" fill="#a0edd6" stroke="#0c3030" stroke-width="2.5" stroke-linejoin="round"/></svg>
+        </div>
+      </div>
     </div>
-    <div class="illustration" aria-label="Airfall preview. Move the review date from a note to your calendar.">
-      <div class="piece note"><div class="piece-title"><b>A</b> Project notes</div><strong>Design review</strong><div class="circled">Friday at 10:30 am
-        <svg viewBox="0 0 194 52" aria-hidden="true"><path pathLength="1" d="M147 9C84 -3 1 10 4 30S185 58 190 25C193 7 143 3 126 5"/></svg>
-      </div></div>
-      <svg class="trajectory" viewBox="0 0 820 186" preserveAspectRatio="none" aria-hidden="true"><path d="M168 122C275 202 525 6 669 86" stroke-dasharray="4 6"/><path d="m659 73 11 14-17 2"/></svg>
-      <div class="piece event"><div class="piece-title"><b>B</b>Calendar <span>FRI</span></div><div class="meeting"><strong>Design review</strong>10:30 – 11:00 am</div></div>
-      <button id="command" aria-label="Replay the Airfall preview">
-        <img alt="" src="./assets/airfall-logo.svg" width="26" height="26">
-        <span class="waves" aria-hidden="true"></span><span>“Put this on my calendar.”</span>
-        <span class="mode-pill">Drive</span><span class="mic"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="2" width="6" height="10" rx="3"/><path d="M4 9a6 6 0 0 0 12 0M10 15v3"/></svg></span>
-      </button>
+    <div class="wrap hero-foot">
+      <a class="scroll-hint" href="#demo"><span>↓</span> Scroll to see it work</a>
+      <button id="toggle-motion" aria-pressed="false"><i aria-hidden="true"></i><span>Pause motion</span></button>
     </div>
-    <a class="scroll-hint" href="#features"><span>↓</span> Explore Airfall</a>
+  </section>
+  <div class="prompt-strip" aria-label="Example requests">
+    <div class="prompt-track">
+      <div class="prompts">
+        <span>“Open Calculator”</span><span>“Translate this window”</span><span>“Show me how to export a PDF”</span><span>“Chart the week”</span><span>“Rename this file”</span><span>“Undo the last task”</span>
+      </div>
+    </div>
+  </div>
+  <section id="demo" class="block" aria-labelledby="demo-heading">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div><div class="kicker">Windows screen recording &nbsp; / &nbsp; 24 seconds</div>
+        <h2 id="demo-heading">One week <em>in Excel.</em></h2></div>
+        <p>Watch Airfall enter Friday’s orders, add up the week and draw a chart. We saved these three routines in advance and ran them by name.</p>
+      </div>
+      <div class="cinema">
+        <div class="player">
+          <video id="film" preload="none" controls playsinline width="1600" height="900" poster="./airfall-in-excel.webp" aria-label="Airfall in Excel. Captioned screen recording with music." aria-describedby="film-description">
+            <source src="./airfall-in-excel.mp4" type="video/mp4">
+            <track src="./airfall-in-excel.vtt" kind="descriptions" srclang="en" label="English descriptions">
+            <a href="./airfall-in-excel.mp4">Open the video</a>
+          </video>
+          <button id="play-film" hidden aria-label="Play the 24-second Excel demo"><svg viewBox="0 0 24 24" width="35" height="35" fill="currentColor" aria-hidden="true"><path d="M6 3v18l15-9z"/></svg></button>
+          <div class="film-controls" hidden>
+            <button id="play-toggle" aria-label="Play" title="Play or pause">
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="play-symbol"><path d="M6 3v18l15-9z"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="pause-symbol"><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+            </button>
+            <span id="elapsed">0:00 / 0:24</span>
+            <input id="seek" type="range" aria-label="Video position" min="0" max="24" step=".1" value="0">
+            <button id="sound" aria-label="Mute" title="Toggle sound">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9h4l6-5v16l-6-5H2Z"/><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path class="volume-on" d="M16 8q4 4 0 8M19 5q7 7 0 14"/><path class="volume-off" d="m16 9 6 6m-6 0 6-6"/>
+              </g></svg>
+            </button>
+            <button id="expand" aria-label="Full screen" title="Toggle full screen">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke="currentColor" fill="none" stroke-width="2" d="M9 3H3v6m12-6h6v6M9 21H3v-6m12 6h6v-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <p id="mobile-caption"></p>
+        <div class="chapters" role="group" aria-label="Play from chapter" hidden>
+          <button data-seek="0"><span>0:00</span> Enter orders</button>
+          <button data-seek="8"><span>0:08</span> Add a formula</button>
+          <button data-seek="15"><span>0:15</span> Create a chart</button>
+        </div>
+        <div class="film-notes">
+          <details><summary>Read the transcript</summary><p id="film-description">Music plays. In Drive mode, we type “Log 96 orders” into Airfall’s floating bar and approve the entry. Airfall fills Friday’s cell in Excel. We type “Total the week” and approve the formula. Excel adds Monday through Friday and displays 416. With “Chart the week,” Airfall selects the five days, leaves out the total and creates a column chart. Thursday has the most orders at 113. All three saved routines ran locally without calling a model.</p></details>
+          <a href="./airfall-in-excel.mp4" download>Download video ↓</a>
+        </div>
+      </div>
+    </div>
   </section>
   <section id="features" class="block">
     <div class="wrap">
       <div class="section-head reveal"><div><div class="kicker">01 &nbsp; / &nbsp; New in 2.0</div>
-      <h2>One small bar.<br><em>Five new moves.</em></h2></div>
-      <p>Try each example below. These are interactive previews, so your files and desktop stay untouched.</p></div>
+      <h2>What else can<br><em>Airfall do?</em></h2></div>
+      <p>Pick a tool to try a simulated task here in your browser. These previews never touch your desktop or files.</p></div>
       <div class="showcase reveal">
         <div class="choices" aria-label="Feature previews">
           <button data-demo="0" aria-pressed="true">Point, Lasso &amp; Speak<span>Draw around a source, then point to a destination. Airfall uses the image, text and controls to understand “this” and “here”.</span></button>
-          <button data-demo="1" aria-pressed="false">Compiled skills<span>Teach a routine once. Matching steps replay locally with zero model calls. A broken selector can request a one-step repair.</span></button>
+          <button data-demo="1" aria-pressed="false">Compiled skills<span>Show Airfall a routine once, then run it by name. Matching routines run locally. If the app changes, Airfall can ask a model to find a missing control.</span></button>
           <button data-demo="2" aria-pressed="false">Rewind<span>Undo the last task or step back through recorded edits, clipboard text, window positions and supported file changes.</span></button>
           <button data-demo="3" aria-pressed="false">X-Ray<span>Translate visible text right where it sits. In Guide, click each highlighted control to reveal the next step.</span></button>
           <button data-demo="4" aria-pressed="false">Ghost Worker<span>Send a task to a supported background window. Follow progress in a small preview and stop it whenever you like.</span></button>
@@ -84,10 +154,10 @@
       <div class="sandbox-shell">
           <div class="sandbox-bar">
             <div class="sb-modes" role="tablist" aria-label="Try Airfall modes">
-              <button class="sb-mode active" type="button" data-sb-mode="drive">Drive</button>
-              <button class="sb-mode" type="button" data-sb-mode="guide">Guide</button>
-              <button class="sb-mode" type="button" data-sb-mode="watch">Watch</button>
-              <button class="sb-mode" type="button" data-sb-mode="dry">Dry</button>
+              <button role="tab" class="sb-mode active" type="button" data-sb-mode="drive">Drive</button>
+              <button role="tab" class="sb-mode" type="button" data-sb-mode="guide">Guide</button>
+              <button role="tab" class="sb-mode" type="button" data-sb-mode="watch">Watch</button>
+              <button role="tab" class="sb-mode" type="button" data-sb-mode="dry">Dry</button>
             </div>
             <div class="sb-mode-hint" id="sb-mode-hint">
               Pick a task to preview what Airfall would do.
@@ -160,7 +230,7 @@
   <section class="block" id="voice-studio">
     <div class="wrap">
       <div class="section-head reveal"><div><div class="kicker">03 &nbsp; / &nbsp; Voice and memory</div>
-      <h2>Sounds like <em>you.</em></h2></div>
+      <h2>Pick a <em>voice.</em></h2></div>
       <p>Hear five voices in English, Hindi and Hinglish. See how Airfall learns a routine or remembers a correction.</p></div>
       <div class="voice-grid">
           <div class="voice-card">
@@ -258,7 +328,8 @@
     <div class="wrap faq reveal">
       <div><div class="kicker">04 &nbsp; / &nbsp; Before you start</div><h2>Good to <em>know.</em></h2></div>
       <div>
-        <details open><summary>What does Airfall cost?</summary><p>Airfall is open source. Use your own Gemini, OpenAI, Anthropic or OpenRouter key, or connect Ollama locally. Hosted providers set their own prices. Native Live Voice uses Gemini.</p></details>
+        <details open><summary>How do I give Airfall a task?</summary><p>Open the app you want to use. Type a request in the floating bar and press Enter, or turn on the mic and speak. Pick Guide for directions or Drive to let Airfall click and type. For routines like the Excel example, open Memory, choose Teach, and save your steps under a name.</p></details>
+        <details><summary>What does Airfall cost?</summary><p>Airfall is open source. Use your own Gemini, OpenAI, Anthropic or OpenRouter key, or connect Ollama locally. Hosted providers set their own prices. Native Live Voice uses Gemini.</p></details>
         <details><summary>How do I set up voice?</summary><p>Open Voice &amp; Models, add a <a href="https://aistudio.google.com/apikey">Gemini API key</a>, and verify it. Choose your microphone, then press Ctrl + Shift + K. With local speech recognition you can also use other compatible models.</p></details>
         <details><summary>What stays on this PC?</summary><p>Memory, compiled routines and the encrypted Rewind journal live on your PC. Cloud tasks may send screen images, text or audio to your selected provider. Exclude sensitive apps under Privacy and review skills before sharing them.</p></details>
         <details><summary>When does a skill use zero tokens?</summary><p>Matching a typed command and replaying a compiled routine work offline. Live Voice, new plans, translation and visual repair may call a model. An ambiguous match won’t trigger automatic replay.</p></details>
@@ -270,9 +341,9 @@
   <section id="download" class="block">
     <div class="wrap reveal">
       <img alt="" src="./assets/airfall-logo.svg" width="60" height="60">
-      <h2>Start with <em>a word.</em></h2>
-      <p>Choose the installer or extract the complete portable ZIP.</p>
-      <div class="actions"><a class="button primary" href="https://github.com/VanshdeepSi/Airfall/releases/latest">Download Airfall 2.0 ↓</a><a class="button secondary" href="https://github.com/VanshdeepSi/Airfall#readme">Read the guide ↗</a></div>
+      <h2>Try it on <em>your PC.</em></h2>
+      <p>Install Airfall, connect a model, and try “Open Calculator.”</p>
+      <div class="actions"><a class="button primary" href="https://github.com/VanshdeepSi/Airfall/releases/latest">Download for Windows ↓</a><a class="button secondary" href="https://github.com/VanshdeepSi/Airfall#readme">Read the guide ↗</a></div>
     </div>
   </section>
 </main>
