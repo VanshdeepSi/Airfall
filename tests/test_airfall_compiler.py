@@ -8,6 +8,40 @@ from freefall.live import skill_compiler as sc
 from freefall.memory.store import MemoryStore
 
 
+@pytest.mark.parametrize(
+    ("saved", "request_text"),
+    [
+        ("Turn on notifications", "Turn off notifications"),
+        ("Move files to folder A", "Move files to folder B"),
+        ("Draft a reply to Anne", "Draft a reply to Anna"),
+        ("Set reminders for weekdays", "Set reminders for weekends"),
+        ("Show slide 4", "Show slide five"),
+        ("Show slide 4", "Show the fourth page"),
+        ("Show slide 4", "Don't show the 4th slide"),
+    ],
+)
+def test_similar_requests_with_different_meanings_do_not_replay(saved, request_text):
+    skill = dict(id=1, compile_version=sc.VERSION, app_process="editor", trigger_phrases=[saved])
+    assert sc.match([skill], request_text, "editor") is None
+
+
+@pytest.mark.parametrize(
+    ("saved", "request_text"),
+    [
+        ("Go to slide 4", "Could you take me to slide four?"),
+        ("Go to slide 4", "Show me the 4th slide, please!"),
+        ("Show page 12", "Open page number twelve"),
+        ("Go to tab 2", "Please open the second tab."),
+        ("Go to sheet 3", "Airfall, jump to the 3rd sheet"),
+    ],
+)
+def test_spoken_navigation_preserves_target_and_number(saved, request_text):
+    skill = dict(id=1, compile_version=sc.VERSION, app_process="editor", trigger_phrases=[saved])
+    assert sc.match([skill], request_text, "editor") == (skill, {})
+    assert sc.match([skill], request_text, "other") is None
+    assert sc.match([skill, dict(skill, id=2)], request_text, "editor") is None
+
+
 def setup_skill(tmp_path):
     db = MemoryStore(tmp_path / "test.db")
     sid = db.save_learned_skill(

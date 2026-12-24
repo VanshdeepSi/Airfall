@@ -4,7 +4,6 @@ from .time_machine import transaction
 import asyncio
 import json
 import re
-from difflib import SequenceMatcher
 
 from ..commands import quote
 from ..memory.store import MistakeFirewall
@@ -150,19 +149,33 @@ def extract(trigger, text):
 
 _INTRO = re.compile(r"^(?:(?:(?:hey )?airfall|please|can you|could you|would you|kindly)[, ]+)+", re.I)
 _NEGATIVE = re.compile(r"\b(?:no|never|not|don['’]?t|stop|cancel|except|instead|without|avoid)\b", re.I)
-_ORDINAL = {word: str(i) for i, word in enumerate(
-    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split(), 1
-)}
+_CARDINAL = {
+    word: str(i) for i, word in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)
+}
+_ORDINAL = {
+    word: str(i)
+    for words in (
+        "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth",
+        "1st 2nd 3rd 4th 5th 6th 7th 8th 9th 10th 11th 12th",
+    )
+    for i, word in enumerate(words.split(), 1)
+}
+_NAVIGATION = re.compile(
+    r"(?:go to|jump to|show(?: me)?|navigate to|take me to|open) (?:the )?"
+    r"(?:(slide|page|tab|sheet) (?:number )?(\d+|[a-z]+)|([a-z0-9]+) (slide|page|tab|sheet))"
+)
 
 
 def command_key(text):
     """Allow a small grammar of equivalent navigation requests. Keep every app and argument."""
     value = _INTRO.sub("", text).casefold().rstrip(".!?")
     value = re.sub(r",? please$", "", value)
-    m = re.fullmatch(r"(?:go to|jump to|show(?: me)?|navigate to|open) (?:the )?"
-                     r"(?:(slide|page|tab|sheet) (?:number )?(\d+)|([a-z]+) (slide|page|tab|sheet))", value)
-    if m and (m[2] or m[3] in _ORDINAL):
-        return f"go to {m[1] or m[4]} {m[2] or _ORDINAL[m[3]]}"
+    if m := _NAVIGATION.fullmatch(value):
+        target, number, ordinal, ordinal_target = m.groups()
+        if number and (number.isdecimal() or number in _CARDINAL):
+            return f"go to {target} {_CARDINAL.get(number, number)}"
+        if ordinal in _ORDINAL:
+            return f"go to {ordinal_target} {_ORDINAL[ordinal]}"
     return value
 
 
@@ -183,22 +196,10 @@ def match(skills, text, app):
                 params = extract(trigger, clean)
                 score = 0.99
             if params is None:
-                a, b = key, command_key(trigger)
-                if not a or not b:
+                # Spelling similarity can reverse an instruction (on/off) or change its recipient.
+                if not key or PARAM.search(trigger) or key != command_key(trigger):
                     continue
-                if (
-                    PARAM.search(trigger)
-                    or len(a.split()) != len(b.split())
-                    or re.findall(r"\d+", a) != re.findall(r"\d+", b)
-                ):
-                    continue
-                if a == b:
-                    score = 0.98
-                else:
-                    score = SequenceMatcher(None, a, b).ratio()
-                    if score < 0.93 or len(b) < 12 or a.split()[0] != b.split()[0]:
-                        continue
-                    score = min(score, 0.97)
+                score = 0.98
             score += 0.02 if sk["app_process"] == app else 0
             if score > ranked.get(sk["id"], (0,))[0]:
                 ranked[sk["id"]] = score, sk, params or {}

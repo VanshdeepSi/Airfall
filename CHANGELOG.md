@@ -1,3 +1,8 @@
+# Unreleased
+
+- Saved routines now require matching words or a recognized navigation phrase. Asking to turn notifications off can no longer trigger a saved routine that turns them on through spelling similarity.
+- For slides, pages, tabs and sheets, Airfall recognizes spoken numbers from one to twelve. “Go to slide 4”, “Show slide four” and “Show the 4th slide” can run the same local routine.
+
 # Airfall v2.0.2
 
 December 24, 2026 · Windows 10 and 11 x64
