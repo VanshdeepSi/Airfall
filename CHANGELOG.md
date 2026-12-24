@@ -1,3 +1,13 @@
+# Airfall v2.1.0
+
+December 25, 2026 · Windows 10 and 11 x64
+
+- **Tier 1 native Windows tools:** Added direct Windows Core Audio volume control (`system_volume` set, delta, mute), Win32 `window_control` (list, focus, minimize, maximize, restore, close), local `filesystem_find` across user folders, `#32770` Open/Save `handle_file_dialog` automation, and continuous multi-stroke `draw_paths` for MS Paint and canvas apps.
+- **Reliable multi-task execution:** Fixed a crash in Drive-mode `hotkey` calls that paused subsequent actions, reset paused/local-turn flags reliably on new voice or typed instructions, waited for post-click screen frames before verifying clicks, loosened unique editable-field matching for `combobox`/`document` controls, and removed the 60-second idle receive timeout on always-on Gemini Live voice sessions.
+- **Audio ducking & hallucination filtering:** Automatically ducks other audio sessions to 12% during mic capture and restores exact prior volumes on stop or exit; filters common STT noise hallucinations and expands stop/exit phrases (`airfall stop`, `ruk ja`, `band karo`, `close airfall`).
+- **HUD pass-through & emergency stop:** Toggles `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` during pointer/dialog automation so the floating bar never intercepts clicks or steals focus; adds `Ctrl+Shift+X` emergency kill switch, releases stuck mouse buttons and `ClipCursor`, and shuts down cleanly via tray or voice exit.
+- **Autonomous planner & clean skill memory:** Added milestone tracking, `(action, target, screen_hash)` repeat blocking with strategy escalation, interruptible waits, schema v2 pruning of self-referential HUD skills, and absolute coordinate stripping when semantic UIA selectors exist.
+
 # Airfall v2.0.3
 
 December 24, 2026 · Windows 10 and 11 x64

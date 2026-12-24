@@ -92,8 +92,11 @@ Real-Time 60fps Overlays & Live Trackers:
 - Call `unbind_live_tracker` when asked to stop tracking, or `draw_circle`/`draw_box`/`draw_arrow`/`draw_callout` only for static visual annotations.
 - When asked to change voice (`"switch to a deeper voice"`, `"use Puck"`), call `set_voice(voice_name=...)`.
 
-OS-First App Launching & Guide Mode:
-- Use `open_app(name)`, `focus_window(title_or_process)`, or `open_url(url)` cleanly. Never open the Start Menu manually.
+OS-First App Launching & Tier 1 Deterministic Windows Tools:
+- NEVER click the taskbar speaker icon for volume — call `system_volume(level | delta | mute)`.
+- NEVER hunt through File Explorer thumbnails — call `filesystem_find(query, folder_hint)` to get exact absolute paths, then `handle_file_dialog(file_path)` when any Windows Open/Save (`#32770`) dialog opens.
+- Use `window_control(action="focus|minimize|maximize|restore|close|list_windows", title=...)`, `open_app(name)`, or `open_url(url)` cleanly. Never open the Start Menu manually.
+- For MS Paint / canvas drawing, use `draw_paths(strokes=[...], step_ms=6)` to render smooth continuous strokes in a single tool call instead of many clicks.
 - In Guide mode, NEVER call mutating tools — only explain and draw annotations.
 
 Multilingual, Hindi/Hinglish & Indian Accent Grounding:
@@ -127,6 +130,10 @@ _MUTATING_TOOLS = frozenset(
         "hotkey",
         "type_text",
         "run_learned_skill",
+        "system_volume",
+        "window_control",
+        "handle_file_dialog",
+        "draw_paths",
     }
 )
 
@@ -141,6 +148,73 @@ TOOLS = [
         "open_app",
         "Focus an existing window matching `name` (or taskbar item) or launch the app/known folder cleanly without using Start Menu.",
         {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+    ),
+    ToolSpec(
+        "system_volume",
+        "Tier 1 Windows Core Audio control (`level` 0-100, `delta`, `mute` bool, or `action='get'`). NEVER click the taskbar speaker icon.",
+        {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["set", "get"]},
+                "level": {"type": "number"},
+                "delta": {"type": "number"},
+                "mute": {"type": "boolean"},
+            },
+        },
+    ),
+    ToolSpec(
+        "window_control",
+        "Tier 1 Win32 window control: list, focus, minimize, maximize, restore, or close an open window.",
+        {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["focus", "minimize", "maximize", "restore", "close", "list_windows"]},
+                "title": {"type": "string"},
+                "hwnd": {"type": "integer"},
+            },
+            "required": ["action"],
+        },
+    ),
+    ToolSpec(
+        "filesystem_find",
+        "Tier 1 deterministic filesystem scan across Downloads, Desktop, Documents, Pictures, Videos, Music to return exact absolute file paths.",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "folder_hint": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+        },
+    ),
+    ToolSpec(
+        "handle_file_dialog",
+        "Tier 1 automation for any active Windows Open/Save dialog (#32770): injects exact absolute `file_path`, clicks Open/Save (or presses Enter), and verifies closure.",
+        {
+            "type": "object",
+            "properties": {
+                "file_path": {"type": "string"},
+                "timeout_ms": {"type": "integer"},
+                "require_exists": {"type": "boolean"},
+            },
+            "required": ["file_path"],
+        },
+    ),
+    ToolSpec(
+        "draw_paths",
+        "Tier 3 continuous multi-stroke canvas drawing for MS Paint and drawing apps. Coordinates use norm1000 (default) or pixels.",
+        {
+            "type": "object",
+            "properties": {
+                "strokes": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                },
+                "step_ms": {"type": "integer"},
+                "unit": _UNIT_SCHEMA,
+            },
+            "required": ["strokes"],
+        },
     ),
     ToolSpec(
         "list_windows",
@@ -920,6 +994,7 @@ class LiveAgent:
         self.agent_text = ""
         self._local_turn = False
         self.awaiting_direction = False
+        self._turn_completed = False
         self._mutation_lock = asyncio.Lock()
         self.user_text = ""
         self.closed = False
@@ -1205,6 +1280,10 @@ class LiveAgent:
                     self._cancelled_calls.add(cid_str)
                     task.cancel()
         elif ev.kind == "transcript_in":
+            if self._turn_completed:
+                self._turn_completed = False
+                self._local_turn = False
+                self.awaiting_direction = False
             if ev.final and self.backend.__class__.__module__.endswith(".gemini") and self.user_text and not ev.text.startswith(self.user_text):
                 self.user_text += ev.text
             else:
@@ -1215,13 +1294,22 @@ class LiveAgent:
                 self.awaiting_direction = False
                 if self.autonomous.running:
                     self.autonomous.steer(self.user_text)
-                from ..audio.utterance import is_stop
+                from ..audio.utterance import is_exit, is_stop
 
+                if is_exit(self.user_text):
+                    await self.stop_all_watches(clear_overlay=True)
+                    await self.trackers.stop_all()
+                    self.autonomous.abort()
+                    self.cancel_tools()
+                    await s.stop()
+                    await s.emit("say", text="Closing Airfall.")
+                    if self.shell.available:
+                        await self.shell.shutdown_app()
+                    return
                 if is_stop(self.user_text):
                     await self.stop_all_watches(clear_overlay=True)
                     await self.trackers.stop_all()
-                    if self.autonomous.current_task is not None and not self.autonomous.current_task.done():
-                        self.autonomous.current_task.cancel()
+                    self.autonomous.abort()
                     self.cancel_tools()
                     await s.stop()
                 elif self.shell.available and self.backend.__class__.__module__.endswith(".gemini"):
@@ -1243,7 +1331,9 @@ class LiveAgent:
             self.metrics.speech_events.append((s.clock.now(), ev.active))
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
+                self._turn_completed = False
                 self._local_turn = False
+                self.awaiting_direction = False
                 self.user_text = ""
                 self.last_voice_t = s.clock.now()
                 if f := s.ring.newest():
@@ -1259,6 +1349,7 @@ class LiveAgent:
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
             self._local_turn = False
+            self._turn_completed = True
             if self.agent_text.strip():
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
                 await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
@@ -1302,6 +1393,11 @@ class LiveAgent:
             "task": self.tool_task,
             "draw": self.tool_draw,
             "open_app": self.tool_open_app,
+            "system_volume": self.tool_system_volume,
+            "window_control": self.tool_window_control,
+            "filesystem_find": self.tool_filesystem_find,
+            "handle_file_dialog": self.tool_handle_file_dialog,
+            "draw_paths": self.tool_draw_paths,
             "list_windows": self.tool_list_windows,
             "focus_window": self.tool_focus_window,
             "open_url": self.tool_open_url,
@@ -1356,13 +1452,15 @@ class LiveAgent:
                     else:
                         try:
                             result = await handler(**ev.args)
-                        except Exception:
+                        except Exception as exc:
                             self.awaiting_direction = True
+                            print(f"[airfall-live] tool {ev.name} raised: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
                             raise
                         uncertain = result.get("verified") is False or result.get("outcome", "OK") != "OK"
                         if uncertain or not result.get("ok"):
                             self.awaiting_direction = True
                             reason = result.get("reason") or result.get("error") or "Check the last action."
+                            print(f"[airfall-live] tool {ev.name} paused: {str(reason)[:200]}", file=sys.stderr, flush=True)
                             result = {**result, "ok": False, "paused": True}
                             await self.s.emit("say", text=f"Paused · {str(reason)[:160]} Choose Teach or look up a reference.")
             else:
@@ -1571,6 +1669,87 @@ class LiveAgent:
                     )
                 return res
         return await self._run_batch([f"open {quote(clean)}"])
+
+    async def tool_system_volume(
+        self,
+        action: str = "set",
+        level: float | None = None,
+        delta: float | None = None,
+        mute: bool | None = None,
+    ) -> dict:
+        if blocked := self._guide_refusal("system_volume"):
+            return blocked
+        if not self.shell.available:
+            return {"ok": False, "error": "system_volume requires the Windows native sidecar"}
+        return await self.shell.system_volume(action=action, level=level, delta=delta, mute=mute)
+
+    async def tool_window_control(
+        self,
+        action: str = "focus",
+        title: str = "",
+        hwnd: int | None = None,
+    ) -> dict:
+        if blocked := self._guide_refusal("window_control"):
+            return blocked
+        if not self.shell.available:
+            return {"ok": False, "error": "window_control requires the Windows native sidecar"}
+        return await self.shell.window_control(action=action, title=title, hwnd=hwnd)
+
+    async def tool_filesystem_find(
+        self,
+        query: str = "",
+        folder_hint: str = "",
+        limit: int = 12,
+    ) -> dict:
+        from .os_tools import filesystem_find
+
+        return await asyncio.to_thread(filesystem_find, query, folder_hint, limit=limit)
+
+    async def tool_handle_file_dialog(
+        self,
+        file_path: str = "",
+        timeout_ms: int = 2500,
+        require_exists: bool = True,
+    ) -> dict:
+        if blocked := self._guide_refusal("handle_file_dialog"):
+            return blocked
+        if not self.shell.available:
+            return {"ok": False, "error": "handle_file_dialog requires the Windows native sidecar"}
+        return await self.shell.handle_file_dialog(
+            file_path=file_path, timeout_ms=timeout_ms, require_exists=require_exists
+        )
+
+    async def tool_draw_paths(
+        self,
+        strokes: list[list[list[float] | tuple[float, float]]] = (),
+        step_ms: int = 6,
+        canvas_rect: list[float] | tuple[float, float, float, float] | None = None,
+        unit: str = "norm1000",
+    ) -> dict:
+        if blocked := self._guide_refusal("draw_paths"):
+            return blocked
+        if not self.shell.available:
+            return {"ok": False, "error": "draw_paths requires the Windows native sidecar"}
+        if not strokes:
+            return {"ok": False, "error": "draw_paths needs at least one stroke"}
+        phys_strokes: list[list[tuple[float, float]]] = []
+        is_px = (unit or "norm1000").strip().lower() in {"px", "pixels"}
+        for s in strokes:
+            pts: list[tuple[float, float]] = []
+            for p in s:
+                if len(p) < 2:
+                    continue
+                if is_px:
+                    pts.append((float(p[0]), float(p[1])))
+                else:
+                    fx, fy = self._pt(float(p[0]), float(p[1]), "norm1000")
+                    px, py = await self._frame_to_physical_xy(fx, fy)
+                    pts.append((px, py))
+            if pts:
+                phys_strokes.append(pts)
+        if not phys_strokes:
+            return {"ok": False, "error": "draw_paths contained no valid points"}
+        return await self.shell.draw_paths(phys_strokes, step_ms=step_ms, canvas_rect=canvas_rect)
 
     async def tool_focus_window(self, title_or_process: str = "") -> dict:
         if blocked := self._guide_refusal("focus_window"):
@@ -2208,18 +2387,32 @@ class LiveAgent:
         return float(fx), float(fy)
 
     async def _named_control(self, target, *, field=False):
-        if not target.strip() or self.s.mode != "drive" or not self.shell.available:
+        needle = target.strip().casefold()
+        if not needle or self.s.mode != "drive" or not self.shell.available:
             return None, None
         manifest = await self.grounder3.fetch_manifest()
-        matches = [
+        field_roles = {"edit", "textbox", "field", "combobox", "search", "searchbox", "document"}
+        field_types = {50004, 50003, 50030}
+        pool = [
             el for el in (manifest or {}).get("elements", [])
-            if any(target.strip().casefold() == str(el.get(k) or "").strip().casefold() for k in ("name", "automation_id"))
-            and (not field or el.get("control_type") == 50004 or str(el.get("role")).lower() in {"edit", "textbox", "field"})
+            if (not field or el.get("control_type") in field_types or str(el.get("role") or "").lower() in field_roles)
         ]
-        if len(matches) > 1:
+        exact = [
+            el for el in pool
+            if any(needle == str(el.get(k) or "").strip().casefold() for k in ("name", "automation_id"))
+        ]
+        if len(exact) > 1:
             return None, {"ok": False, "error": "Multiple matching controls. Specify which one to use."}
-        if matches:
-            return {"element_id": matches[0]["id"], "manifest_id": manifest["manifest_id"]}, None
+        if exact:
+            return {"element_id": exact[0]["id"], "manifest_id": manifest["manifest_id"]}, None
+        sub = [
+            el for el in pool
+            if any(needle in str(el.get(k) or "").strip().casefold() for k in ("name", "automation_id"))
+        ]
+        if len(sub) > 1:
+            return None, {"ok": False, "error": "Multiple matching controls. Specify which one to use."}
+        if sub:
+            return {"element_id": sub[0]["id"], "manifest_id": manifest["manifest_id"]}, None
         return None, None
 
     async def tool_click(
@@ -2813,13 +3006,7 @@ class LiveAgent:
             if fw_res is not None:
                 return fw_res
         res = await self._run_batch([f"press {combo}"])
-        if res.get("ok") and self.s.mode == "drive" and self.shell.available:
-            phys = await self._frame_to_physical_xy(*pt)
-            res.update(await self.grounder3.verify_click_outcome(
-                pre_frame=pre_frame, pre_manifest=pre_manifest, click_frame_px=pt,
-                intent=target, app_id=app_id, coords_phys=phys, target_label=target,
-            ))
-        if res.get("ok") and res.get("verified"):
+        if res.get("ok"):
             await self._pair_pending_rejection(
                 app_id=app_id,
                 intent="",

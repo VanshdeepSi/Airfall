@@ -348,6 +348,73 @@ class ShellClient:
         except Exception:
             pass
 
+    async def system_volume(
+        self,
+        *,
+        action: str = "set",
+        level: float | None = None,
+        delta: float | None = None,
+        mute: bool | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"action": action}
+        if level is not None:
+            payload["level"] = float(level)
+        if delta is not None:
+            payload["delta"] = float(delta)
+        if mute is not None:
+            payload["mute"] = bool(mute)
+        return await asyncio.to_thread(self._request_sync, "POST", "/v1/system/volume", payload, 3.0)
+
+    async def duck_audio(self, active: bool, ratio: float = 0.12) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._request_sync, "POST", "/v1/system/duck", {"active": bool(active), "ratio": float(ratio)}, 2.5
+        )
+
+    async def window_control(self, action: str, title: str = "", hwnd: int | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"action": action, "title": title}
+        if hwnd is not None:
+            payload["hwnd"] = int(hwnd)
+        return await asyncio.to_thread(self._request_sync, "POST", "/v1/window/control", payload, 4.0)
+
+    @record_action
+    async def handle_file_dialog(
+        self,
+        file_path: str,
+        *,
+        timeout_ms: int = 2500,
+        require_exists: bool = True,
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._request_sync,
+            "POST",
+            "/v1/dialog/file",
+            {
+                "file_path": str(file_path),
+                "timeout_ms": int(timeout_ms),
+                "require_exists": bool(require_exists),
+            },
+            max(4.0, timeout_ms / 1000.0 + 3.0),
+        )
+
+    @record_action
+    async def draw_paths(
+        self,
+        strokes: list[list[tuple[float, float] | list[float]]],
+        *,
+        step_ms: int = 6,
+        canvas_rect: tuple[float, float, float, float] | list[float] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "strokes": [[[float(p[0]), float(p[1])] for p in s] for s in strokes if s],
+            "step_ms": max(1, min(int(step_ms), 30)),
+        }
+        if canvas_rect is not None and len(canvas_rect) == 4:
+            payload["canvas_rect"] = [float(v) for v in canvas_rect]
+        return await asyncio.to_thread(self._request_sync, "POST", "/v1/input/draw_paths", payload, 30.0)
+
+    async def shutdown_app(self) -> dict[str, Any]:
+        return await asyncio.to_thread(self._request_sync, "POST", "/v1/app/shutdown", {}, 1.5)
+
     def send_udp_overlay(
         self,
         *,

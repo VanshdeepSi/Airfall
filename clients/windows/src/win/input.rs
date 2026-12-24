@@ -841,13 +841,141 @@ pub fn click_points_atomic(
     Ok(if points.len() > 1 { "multi-select" } else { "hid-events" })
 }
 
+struct MouseUpGuard(bool);
+impl Drop for MouseUpGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            let up = [Record::Mouse { dx: 0, dy: 0, data: 0, flags: 0x0004 }];
+            let _ = send(&up);
+            self.0 = false;
+        }
+    }
+}
+
+/// Interpolate dense points between consecutive stroke vertices (~4px spacing).
+pub fn interpolate_stroke(stroke: &[(f64, f64)], max_step_px: f64) -> Vec<(f64, f64)> {
+    if stroke.len() <= 1 {
+        return stroke.to_vec();
+    }
+    let step = max_step_px.max(1.0);
+    let mut out = Vec::with_capacity(stroke.len() * 4);
+    out.push(stroke[0]);
+    for pair in stroke.windows(2) {
+        let (x0, y0) = pair[0];
+        let (x1, y1) = pair[1];
+        let dist = (x1 - x0).hypot(y1 - y0);
+        let segs = (dist / step).ceil().clamp(1.0, 200.0) as usize;
+        for i in 1..=segs {
+            let t = i as f64 / segs as f64;
+            out.push((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+        }
+    }
+    out
+}
+
+/// Continuous multi-stroke pointer drawing (`mouseDown -> interpolated move -> mouseUp`)
+/// for MS Paint and canvas apps. Checks `skills::generation()` before every single point
+/// and guarantees `mouseUp` via RAII guard even on abort or error.
+pub fn draw_paths(
+    strokes: &[Vec<(f64, f64)>],
+    step_ms: u64,
+    canvas_rect: Option<[f64; 4]>,
+) -> Result<(usize, usize), String> {
+    if strokes.is_empty() {
+        return Err("draw_paths: no strokes supplied".into());
+    }
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::ClipCursor(None) };
+    let (screen, _) = screen_and_layout();
+    let generation = skills::generation();
+    let delay = Duration::from_millis(step_ms.clamp(1, 30));
+    let mut strokes_done = 0usize;
+    let mut points_done = 0usize;
+
+    let clamp_to_canvas = |x: f64, y: f64| -> Result<(f64, f64), String> {
+        if !x.is_finite() || !y.is_finite() {
+            return Err("draw_paths: non-finite coordinate".into());
+        }
+        let (cx, cy) = if let Some([rx, ry, rw, rh]) = canvas_rect {
+            if rw <= 2.0 || rh <= 2.0 {
+                return Err("draw_paths: invalid canvas_rect".into());
+            }
+            (
+                x.clamp(rx + 2.0, (rx + rw - 3.0).max(rx + 2.0)),
+                y.clamp(ry + 2.0, (ry + rh - 3.0).max(ry + 2.0)),
+            )
+        } else {
+            (x, y)
+        };
+        let _ = pixel(cx, cy, screen)?;
+        Ok((cx, cy))
+    };
+
+    for raw_stroke in strokes {
+        if raw_stroke.is_empty() {
+            continue;
+        }
+        if skills::generation() != generation {
+            return Err("draw_paths: aborted".into());
+        }
+        let validated = raw_stroke
+            .iter()
+            .map(|&(x, y)| clamp_to_canvas(x, y))
+            .collect::<Result<Vec<_>, _>>()?;
+        let dense = interpolate_stroke(&validated, 4.0);
+        let (sx, sy) = dense[0];
+        let move_start = keys::records(&[PlannedEvent::MouseMove { x: sx, y: sy }], screen)?;
+        if send(&move_start) != move_start.len() {
+            return Err("draw_paths: Windows blocked initial move".into());
+        }
+        std::thread::sleep(Duration::from_millis(12));
+        if skills::generation() != generation {
+            return Err("draw_paths: aborted".into());
+        }
+        let mut guard = MouseUpGuard(false);
+        let dn = [Record::Mouse { dx: 0, dy: 0, data: 0, flags: 0x0002 }];
+        if send(&dn) < 1 {
+            return Err("draw_paths: Windows blocked mouseDown".into());
+        }
+        guard.0 = true;
+        points_done += 1;
+        std::thread::sleep(delay);
+        for &(px, py) in dense.iter().skip(1) {
+            if skills::generation() != generation {
+                drop(guard);
+                return Err("draw_paths: aborted mid-stroke".into());
+            }
+            let recs = keys::records(&[PlannedEvent::MouseMove { x: px, y: py }], screen)?;
+            if send(&recs) != recs.len() {
+                drop(guard);
+                return Err("draw_paths: pointer move blocked".into());
+            }
+            points_done += 1;
+            std::thread::sleep(delay);
+        }
+        drop(guard);
+        std::thread::sleep(Duration::from_millis(16));
+        strokes_done += 1;
+    }
+    Ok((strokes_done, points_done))
+}
+
 /// Out-of-band release of any held modifier keys (`Ctrl`, `Shift`, `Alt`, `Win`)
 /// invoked by emergency Stop / `Esc x 2` so Windows never gets stuck with a held modifier.
 pub fn force_release_modifiers() {
+    // Do not synthesize key-up events for idle keys on the low-level hook thread.
+    // Always release any software ClipCursor trap and any stuck mouse buttons/modifiers.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::ClipCursor(None) };
+    let mut mouse_ups: Vec<Record> = Vec::with_capacity(3);
+    for (vk, up_flag) in [(0x01i32, 0x0004u32), (0x02i32, 0x0010u32), (0x04i32, 0x0040u32)] {
+        if unsafe { GetAsyncKeyState(vk) } < 0 {
+            mouse_ups.push(Record::Mouse { dx: 0, dy: 0, data: 0, flags: up_flag });
+        }
+    }
+    if !mouse_ups.is_empty() {
+        let _ = send(&mouse_ups);
+    }
     let mut recs: Vec<Record> = Vec::with_capacity(keys::MODIFIER_VKS.len() + 3);
     for &vk in keys::MODIFIER_VKS.iter().chain([0x10u16, 0x11u16, 0x12u16].iter()) {
-        // Do not synthesize key-up events for idle keys on the low-level hook thread.
-        // The worker also drains the input engine's tracked held-key state on abort.
         if unsafe { GetAsyncKeyState(vk as i32) } >= 0 {
             continue;
         }

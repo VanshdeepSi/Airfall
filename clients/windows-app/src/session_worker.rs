@@ -50,6 +50,7 @@ pub fn trigger_emergency_stop() {
     win::input::force_release_modifiers();
     win::speech_stt::abort();
     win::recorder::abort_if_recording();
+    let _ = win::system_audio::restore_ducked_sessions();
 }
 
 fn wire_mode_from_ui(ui_mode: &str) -> Mode {
@@ -630,6 +631,7 @@ impl WorkerState {
             let dev_opt = (!mic_dev.is_empty()).then_some(mic_dev.as_str());
             match MicCapturer::start_with_device(dev_opt) {
                 Ok(mic) => {
+                    let _ = win::system_audio::duck_other_sessions(0.12);
                     self.mic = Some(mic);
                     self.ptt_active = true;
                     self.activity = "Listening".into();
@@ -646,6 +648,7 @@ impl WorkerState {
         } else {
             self.ptt_active = false;
             self.mic_level = 0.0;
+            let _ = win::system_audio::restore_ducked_sessions();
             if let Some(mic) = self.mic.take() {
                 for chunk in mic.drain() {
                     if let Some(c) = &mut self.client {
@@ -751,6 +754,7 @@ impl WorkerState {
             self.mic = None;
             self.pre_live_audio.clear();
             self.mic_level = 0.0;
+            let _ = win::system_audio::restore_ducked_sessions();
             if let Some(p) = &self.player {
                 p.clear();
             }
@@ -806,6 +810,7 @@ impl WorkerState {
             let dev_opt = (!mic_dev.is_empty()).then_some(mic_dev.as_str());
             match MicCapturer::start_with_device(dev_opt) {
                 Ok(mic) => {
+                    let _ = win::system_audio::duck_other_sessions(0.12);
                     self.mic = Some(mic);
                     self.mic_error = None;
                     self.pre_live_audio.clear();
@@ -2883,6 +2888,7 @@ fn run_worker(rx: Receiver<UiAction>, on_snapshot: Box<dyn Fn(UiSnapshot) + Send
     if let Some(ov) = st.overlay.take() {
         ov.close();
     }
+    let _ = win::system_audio::restore_ducked_sessions();
     st.mic = None;
     st.client = None;
     st.supervisor.stop();

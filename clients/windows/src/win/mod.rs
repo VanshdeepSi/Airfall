@@ -6,6 +6,7 @@ pub mod ax;
 pub mod capture;
 pub mod checkpoint;
 mod clipboard;
+pub mod dialog;
 pub mod input;
 pub mod ghost_worker;
 pub mod jpeg;
@@ -19,6 +20,7 @@ pub mod recorder;
 pub mod sidecar;
 pub mod skills;
 pub mod speech_stt;
+pub mod system_audio;
 pub mod tts;
 pub mod xray;
 

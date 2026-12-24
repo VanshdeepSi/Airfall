@@ -701,6 +701,15 @@ class Session:
                     raise ValueError("unknown routine")
                 if self.live is not None and not replay and not required:
                     text = str(d["text"]).strip()
+                    from ..audio.utterance import is_exit
+                    if is_exit(text):
+                        await self.stop()
+                        await self.emit("say", text="Closing Airfall.")
+                        from ..live.shell_client import ShellClient
+                        sc = ShellClient()
+                        if sc.available:
+                            await sc.shutdown_app()
+                        return
                     if is_stop(text):
                         await self.stop()
                         return
@@ -711,6 +720,7 @@ class Session:
                         return
                     self.live.agent_text = ""
                     self.live.awaiting_direction = False
+                    self.live._local_turn = False
                     await self.emit("live.transcript", role="user", text=text[-400:], final=True)
                     try:
                         if f := self.ring.newest():
@@ -1621,6 +1631,8 @@ class Session:
             if self.live is not None:
                 # Live act/draw/delegate tools, not the one calling stop (the
                 # Live `task stop` tool runs this and must finish it).
+                if hasattr(self.live, "autonomous"):
+                    self.live.autonomous.abort()
                 tools = self.live.cancel_tools()
             self.fresh_after = self.clock.now()
             for job in (self.transcription, self.job):

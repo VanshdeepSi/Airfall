@@ -4,8 +4,8 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use freefall_client_core::lines::Button;
@@ -14,7 +14,46 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
-use super::{ax, capture, input, open, recorder, speech_stt};
+use super::{ax, capture, dialog, input, open, recorder, speech_stt, system_audio};
+
+static SHUTDOWN_CB: OnceLock<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> = OnceLock::new();
+static PASSTHROUGH_CB: OnceLock<Mutex<Option<Arc<dyn Fn(bool) + Send + Sync>>>> = OnceLock::new();
+
+pub fn set_shutdown_callback(cb: Arc<dyn Fn() + Send + Sync>) {
+    let slot = SHUTDOWN_CB.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = slot.lock() {
+        *g = Some(cb);
+    }
+}
+
+pub fn set_passthrough_callback(cb: Arc<dyn Fn(bool) + Send + Sync>) {
+    let slot = PASSTHROUGH_CB.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = slot.lock() {
+        *g = Some(cb);
+    }
+}
+
+fn set_passthrough(on: bool) {
+    if let Some(slot) = PASSTHROUGH_CB.get()
+        && let Ok(g) = slot.lock()
+        && let Some(cb) = g.as_ref()
+    {
+        cb(on);
+    }
+}
+
+struct PassthroughGuard;
+impl PassthroughGuard {
+    fn enter() -> Self {
+        set_passthrough(true);
+        Self
+    }
+}
+impl Drop for PassthroughGuard {
+    fn drop(&mut self) {
+        set_passthrough(false);
+    }
+}
 
 pub struct SidecarHandle {
     pub url: String,
@@ -214,6 +253,59 @@ struct AudioTranscribeReq {
     wav_b64: String,
 }
 
+#[derive(Deserialize)]
+struct VolumeReq {
+    #[serde(default)]
+    action: String,
+    level: Option<f64>,
+    delta: Option<f64>,
+    mute: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct DuckReq {
+    active: bool,
+    #[serde(default = "default_duck_ratio")]
+    ratio: f32,
+}
+
+fn default_duck_ratio() -> f32 {
+    0.12
+}
+
+#[derive(Deserialize)]
+struct WindowControlReq {
+    action: String,
+    #[serde(default)]
+    title: String,
+    hwnd: Option<isize>,
+}
+
+#[derive(Deserialize)]
+struct FileDialogReq {
+    file_path: String,
+    #[serde(default = "default_dlg_timeout")]
+    timeout_ms: u64,
+    #[serde(default = "default_true")]
+    require_exists: bool,
+}
+
+fn default_dlg_timeout() -> u64 {
+    2500
+}
+
+#[derive(Deserialize)]
+struct DrawPathsReq {
+    strokes: Vec<Vec<[f64; 2]>>,
+    #[serde(default = "default_step_ms")]
+    step_ms: u64,
+    canvas_rect: Option<[f64; 4]>,
+}
+
+fn default_step_ms() -> u64 {
+    6
+}
+
 fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     for part in query.split('&') {
         if let Some((k, v)) = part.split_once('=')
@@ -285,22 +377,26 @@ fn handle_conn(mut stream: TcpStream, expected_token: &str) {
             Err(e) => write_json(&mut stream, "500 Internal Server Error", &json!({ "ok": false, "error": e })),
         },
         ("POST", "/v1/uia/click") => match serde_json::from_slice::<ClickReq>(&body) {
-            Ok(req) => match ax::click_manifest_element(
-                req.manifest_id,
-                req.id,
-                &req.button,
-                req.count,
-                req.invoke_first,
-                req.hover_ms,
-                req.modifiers,
-            ) {
-                Ok(res) => write_json(&mut stream, "200 OK", &serde_json::to_value(res).unwrap_or_else(|_| json!({"ok":true}))),
-                Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
-            },
+            Ok(req) => {
+                let _pt = PassthroughGuard::enter();
+                match ax::click_manifest_element(
+                    req.manifest_id,
+                    req.id,
+                    &req.button,
+                    req.count,
+                    req.invoke_first,
+                    req.hover_ms,
+                    req.modifiers,
+                ) {
+                    Ok(res) => write_json(&mut stream, "200 OK", &serde_json::to_value(res).unwrap_or_else(|_| json!({"ok":true}))),
+                    Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+                }
+            }
             Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
         },
         ("POST", "/v1/input/click") => match serde_json::from_slice::<PhysicalClickReq>(&body) {
             Ok(req) => {
+                let _pt = PassthroughGuard::enter();
                 let btn = match req.button.trim().to_ascii_lowercase().as_str() {
                     "right" => Button::Right,
                     "middle" => Button::Middle,
@@ -322,6 +418,7 @@ fn handle_conn(mut stream: TcpStream, expected_token: &str) {
         },
         ("POST", "/v1/input/multi_select") => match serde_json::from_slice::<MultiSelectReq>(&body) {
             Ok(req) => {
+                let _pt = PassthroughGuard::enter();
                 let pts: Vec<(f64, f64)> = req.points.iter().map(|p| (p[0], p[1])).collect();
                 let btn = match req.button.trim().to_ascii_lowercase().as_str() {
                     "right" => Button::Right,
@@ -340,6 +437,81 @@ fn handle_conn(mut stream: TcpStream, expected_token: &str) {
             }
             Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
         },
+        ("POST", "/v1/input/draw_paths") => match serde_json::from_slice::<DrawPathsReq>(&body) {
+            Ok(req) => {
+                let _pt = PassthroughGuard::enter();
+                let strokes: Vec<Vec<(f64, f64)>> = req
+                    .strokes
+                    .iter()
+                    .map(|s| s.iter().map(|p| (p[0], p[1])).collect())
+                    .collect();
+                match input::draw_paths(&strokes, req.step_ms, req.canvas_rect) {
+                    Ok((sc, pc)) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "strokes": sc, "points": pc })),
+                    Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+                }
+            }
+            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+        },
+        ("POST", "/v1/system/volume") => match serde_json::from_slice::<VolumeReq>(&body) {
+            Ok(req) => {
+                let res = if req.action.eq_ignore_ascii_case("get") && req.level.is_none() && req.delta.is_none() && req.mute.is_none() {
+                    system_audio::get_volume()
+                } else {
+                    system_audio::set_volume(req.level, req.delta, req.mute)
+                };
+                match res {
+                    Ok(v) => write_json(&mut stream, "200 OK", &v),
+                    Err(e) => write_json(&mut stream, "500 Internal Server Error", &json!({ "ok": false, "error": e })),
+                }
+            }
+            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+        },
+        ("POST", "/v1/system/duck") => match serde_json::from_slice::<DuckReq>(&body) {
+            Ok(req) => {
+                let res = if req.active {
+                    system_audio::duck_other_sessions(req.ratio)
+                } else {
+                    system_audio::restore_ducked_sessions()
+                };
+                match res {
+                    Ok(v) => write_json(&mut stream, "200 OK", &v),
+                    Err(e) => write_json(&mut stream, "500 Internal Server Error", &json!({ "ok": false, "error": e })),
+                }
+            }
+            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+        },
+        ("POST", "/v1/window/control") => match serde_json::from_slice::<WindowControlReq>(&body) {
+            Ok(req) => match dialog::window_control(&req.action, &req.title, req.hwnd) {
+                Ok(v) => write_json(&mut stream, "200 OK", &v),
+                Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+            },
+            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+        },
+        ("POST", "/v1/dialog/file") => match serde_json::from_slice::<FileDialogReq>(&body) {
+            Ok(req) => {
+                let _pt = PassthroughGuard::enter();
+                match dialog::handle_file_dialog(&req.file_path, req.timeout_ms, req.require_exists) {
+                    Ok(v) => write_json(&mut stream, "200 OK", &v),
+                    Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": e })),
+                }
+            }
+            Err(e) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": format!("bad json: {e}") })),
+        },
+        ("POST", "/v1/app/shutdown") => {
+            let _ = system_audio::restore_ducked_sessions();
+            input::force_release_modifiers();
+            write_json(&mut stream, "200 OK", &json!({ "ok": true, "shutting_down": true }));
+            if let Some(slot) = SHUTDOWN_CB.get()
+                && let Ok(g) = slot.lock()
+                && let Some(cb) = g.as_ref()
+            {
+                let cb = Arc::clone(cb);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(40));
+                    cb();
+                });
+            }
+        }
         ("POST", "/v1/uia/type") => match serde_json::from_slice::<TypeReq>(&body) {
             Ok(req) => {
                 match ax::type_manifest_element(req.manifest_id, req.id, &req.text, req.clear_first, req.press_enter) {

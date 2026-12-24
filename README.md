@@ -2,7 +2,7 @@
 
 [![Airfall uses your Windows apps by voice or text. See five everyday tasks in 30 seconds.](./docs/og-image.png)](https://vanshdeepsi.github.io/Airfall/#demo)
 
-[Download v2.0.3](https://github.com/VanshdeepSi/Airfall/releases/latest) · [Watch the 30-second demo](https://vanshdeepsi.github.io/Airfall/#demo) · [Try the playground](https://vanshdeepsi.github.io/Airfall/#sandbox) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
+[Download v2.1.0](https://github.com/VanshdeepSi/Airfall/releases/latest) · [Watch the 30-second demo](https://vanshdeepsi.github.io/Airfall/#demo) · [Try the playground](https://vanshdeepsi.github.io/Airfall/#sandbox) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
 
 Airfall is an AI assistant for Windows 10 and 11 x64. Tell it what you need by voice or text. **Drive** can open an app, click controls and enter data. **Guide** highlights the next step so you can do it yourself.
 
@@ -117,6 +117,6 @@ The website smoke tests use the installed Chrome browser. Set `$env:BROWSER_CHAN
 
 The WebView2 capsule lives in `clients/windows-app/src/ui.html`. The Win32, UI Automation and Direct2D modules live under `clients/windows/src/win/`. The Python WebSocket brain, Live tools and SQLite store live under `src/freefall/`. The website builds from `website/` into `docs/`.
 
-Use `scripts/package-release.ps1` with `-PythonDir` pointing to a complete standalone Python distribution with the project and voice dependencies installed. For an installer, use Inno Setup 6 and `scripts/build-installer.ps1 -Version 2.0.3 -PythonDir <runtime>`. Test the staged app with `Airfall.exe --self-test`.
+Use `scripts/package-release.ps1` with `-PythonDir` pointing to a complete standalone Python distribution with the project and voice dependencies installed. For an installer, use Inno Setup 6 and `scripts/build-installer.ps1 -Version 2.1.0 -PythonDir <runtime>`. Test the staged app with `Airfall.exe --self-test`.
 
 See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md).

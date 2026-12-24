@@ -34,13 +34,49 @@ def heard_speech(pcm: bytes, rate: int) -> bool:
 # [BLANK_AUDIO], [ Silence ], (coughs), (music), *laughs*, ♪ ... ♪
 _TAGS = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]+")
 
+# Common Whisper / STT hallucinations triggered by background media or silence.
+_HALLUCINATIONS = frozenset(
+    {
+        "thank you",
+        "thank you for watching",
+        "thanks for watching",
+        "please subscribe",
+        "like and subscribe",
+        "see you in the next video",
+        "bye",
+        "you",
+        "okay",
+        "subtitles by",
+        "transcribed by",
+        "captions by",
+        "amara org",
+        "watching",
+        "music",
+    }
+)
+
+
+def is_hallucination(text: str) -> bool:
+    s = _norm(text)
+    if not s:
+        return True
+    if s in _HALLUCINATIONS:
+        return True
+    if any(
+        prefix in s
+        for prefix in ("subtitles by ", "captions by ", "transcribed by ", "thank you for watching")
+    ):
+        return True
+    return False
+
 
 def clean_transcript(text: str) -> str:
-    """The spoken words only; "" when the transcript holds nothing but noise tags."""
+    """The spoken words only; "" when the transcript holds nothing but noise tags or STT hallucinations."""
     words = _TAGS.sub(" ", text or "")
     if not any(unicodedata.category(ch)[0] in "LN" for ch in words):
         return ""
-    return " ".join(words.split())
+    cleaned = " ".join(words.split())
+    return "" if is_hallucination(cleaned) else cleaned
 
 
 def _norm(text: str) -> str:
@@ -105,10 +141,20 @@ _STOP_WORDS = {
     "الغاء",
     "ألغ",
     "الغ",
-    # Hindi, Chinese, Japanese, Korean, Russian
+    # Hindi, Hinglish, Chinese, Japanese, Korean, Russian
     "रुको",
     "बंद करो",
     "रुक जाओ",
+    "रुक जा",
+    "ruk ja",
+    "ruk jao",
+    "ruko",
+    "band karo",
+    "band kro",
+    "airfall stop",
+    "stop airfall",
+    "cancel airfall",
+    "airfall cancel",
     "停",
     "停止",
     "停下",
@@ -127,13 +173,39 @@ _STOP_WORDS = {
     "отмена",
 }
 _STOP_WORDS = {_norm(w) for w in _STOP_WORDS}
-_POLITE = r"hey|ok|okay|please|freefall|s'il te plait|por favor|bitte|من فضلك"
+_EXIT_PHRASES = {
+    _norm(w)
+    for w in (
+        "close airfall",
+        "quit airfall",
+        "exit airfall",
+        "shutdown airfall",
+        "shut down airfall",
+        "kill airfall",
+        "terminate airfall",
+        "airfall close",
+        "airfall exit",
+        "airfall quit",
+        "airfall band karo",
+        "airfall ko band karo",
+    )
+}
+_POLITE = r"hey|ok|okay|please|freefall|airfall|s'il te plait|por favor|bitte|من فضلك"
 _LEAD = re.compile(rf"^(?:(?:{_POLITE})\s+)+")
 _TRAIL = re.compile(rf"(?:\s+(?:{_POLITE}))+$")
 
 
+def is_exit(text: str) -> bool:
+    """True when the user explicitly asks to quit/close Airfall itself."""
+    s = _norm(clean_transcript(text))
+    s = re.sub(r"^(?:hey|ok|okay|please)\s+", "", s).strip()
+    return s in _EXIT_PHRASES
+
+
 def is_stop(text: str) -> bool:
     s = _norm(clean_transcript(text))
+    if s in _STOP_WORDS:
+        return True
     s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
     if s in _STOP_WORDS:
         return True

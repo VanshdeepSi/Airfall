@@ -29,9 +29,23 @@ def launch(s, coro):
 
 
 async def route(s, text):
-    from . import reference
+    from ..audio.utterance import is_exit
+    from . import os_tools, reference
 
     shell = ShellClient()
+    if is_exit(text):
+        await s.stop()
+        await s.emit("say", text="Closing Airfall.")
+        if shell.available:
+            await shell.shutdown_app()
+        return True
+    if shell.available and getattr(s, "owner", True) and (vol_cmd := os_tools.parse_fast_volume_command(text)):
+        res = await shell.system_volume(**vol_cmd)
+        if res.get("ok"):
+            status = "Muted" if res.get("muted") else f"Volume {res.get('level')}%"
+            await s.emit("say", text=status)
+            await s.label(status)
+            return True
     if request := reference.parse(text):
         if not reference.allowed(s):
             await s.emit("say", text="Reference tools paused while sharing is restricted.")

@@ -115,6 +115,7 @@ class GeminiLiveBackend:
             media_resolution=normalize_media_resolution(media_resolution),
             voice_name=resolve_voice_name(voice_name) if voice_name else None,
             max_reconnects=1_000_000,
+            recv_timeout_s=0.0,
         )
         self.session: GeminiLiveSession | None = None
         self.frames_sent = 0

@@ -43,15 +43,16 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GWLP_USERDATA, GetClientRect, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, ICONINFO, IDC_ARROW, IMAGE_ICON,
-    IsIconic, IsWindowVisible, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, MF_STRING, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, SIZE_MINIMIZED, SPI_GETWORKAREA, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowDisplayAffinity,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN,
-    TrackPopupMenu, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
-    WM_EXITSIZEMOVE, WM_HOTKEY, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_QUIT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WNDCLASSW,
-    WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    DestroyWindow, DispatchMessageW, FindWindowW, GWL_EXSTYLE, GWLP_USERDATA, GetClientRect, GetCursorPos,
+    GetMessageW, GetWindowLongPtrW, GetWindowRect, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, ICONINFO, IDC_ARROW,
+    IMAGE_ICON, IsIconic, IsWindowVisible, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, MF_STRING, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassW, SIZE_MINIMIZED, SPI_GETWORKAREA, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage,
+    WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_EXITSIZEMOVE, WM_HOTKEY, WM_LBUTTONUP,
+    WM_NCLBUTTONDOWN, WM_QUIT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
@@ -60,10 +61,12 @@ use crate::state::AppSettings;
 
 const WM_TRAY: u32 = WM_APP + 10;
 const WM_SNAPSHOT: u32 = WM_APP + 11;
+const WM_PASSTHROUGH: u32 = WM_APP + 12;
 
 const HOTKEY_CYCLE_MODE: i32 = 101;
 const HOTKEY_SUMMON: i32 = 102;
 const HOTKEY_TOGGLE_LIVE: i32 = 103;
+const HOTKEY_EMERGENCY_STOP: i32 = 104;
 
 const IDM_OPEN: usize = 1001;
 const IDM_LIVE: usize = 1002;
@@ -394,6 +397,27 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 push_snapshot(ctx);
                 return LRESULT(0);
             }
+            WM_PASSTHROUGH => {
+                let enable = wparam.0 != 0;
+                unsafe {
+                    let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    let mask = (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) as isize;
+                    let next = if enable { cur | mask } else { cur & !mask };
+                    if next != cur {
+                        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                    }
+                }
+                return LRESULT(0);
+            }
             WM_SIZE => {
                 if wparam.0 != SIZE_MINIMIZED as usize
                     && let Some(ctrl) = ctx.controller.borrow().as_ref()
@@ -427,6 +451,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
                 HOTKEY_TOGGLE_LIVE => {
                     ctx.worker.send(UiAction::ToggleLive);
+                    return LRESULT(0);
+                }
+                HOTKEY_EMERGENCY_STOP => {
+                    session_worker::trigger_emergency_stop();
                     return LRESULT(0);
                 }
                 _ => {}
@@ -473,11 +501,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         session_worker::trigger_emergency_stop();
                     }
                     IDM_QUIT => {
+                        let _ = freefall_windows::win::system_audio::restore_ducked_sessions();
                         let nid = tray_nid(hwnd, ctx.tray_icon);
                         let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
                         let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_CYCLE_MODE) };
                         let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_SUMMON) };
                         let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE_LIVE) };
+                        let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_EMERGENCY_STOP) };
                         ctx.worker.send(UiAction::Shutdown);
                         let _ = unsafe { DestroyWindow(hwnd) };
                     }
@@ -486,11 +516,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 return LRESULT(0);
             }
             WM_DESTROY => {
+                let _ = freefall_windows::win::system_audio::restore_ducked_sessions();
                 let nid = tray_nid(hwnd, ctx.tray_icon);
                 let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
                 let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_CYCLE_MODE) };
                 let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_SUMMON) };
                 let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE_LIVE) };
+                let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_EMERGENCY_STOP) };
                 if !ctx.tray_icon.is_invalid() {
                     let _ = unsafe { DestroyIcon(ctx.tray_icon) };
                 }
@@ -894,6 +926,24 @@ fn run_app() -> Result<(), String> {
             HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0),
             b'K' as u32,
         );
+        let _ = RegisterHotKey(
+            Some(hwnd),
+            HOTKEY_EMERGENCY_STOP,
+            HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0),
+            b'X' as u32,
+        );
+        let hwnd_raw_cb = hwnd.0 as isize;
+        freefall_windows::win::sidecar::set_shutdown_callback(Arc::new(move || {
+            let _ = PostMessageW(Some(HWND(hwnd_raw_cb as _)), WM_COMMAND, WPARAM(IDM_QUIT), LPARAM(0));
+        }));
+        freefall_windows::win::sidecar::set_passthrough_callback(Arc::new(move |enable| {
+            let _ = PostMessageW(
+                Some(HWND(hwnd_raw_cb as _)),
+                WM_PASSTHROUGH,
+                WPARAM(usize::from(enable)),
+                LPARAM(0),
+            );
+        }));
         if let Some(big) = load_embedded_icon(32) {
             let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(big.0 as isize)));
         }
@@ -937,6 +987,7 @@ fn run_app() -> Result<(), String> {
         let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_CYCLE_MODE) };
         let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_SUMMON) };
         let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE_LIVE) };
+        let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_EMERGENCY_STOP) };
         unsafe { CoUninitialize() };
         return Err(e);
     }

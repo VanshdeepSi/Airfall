@@ -298,3 +298,103 @@ def test_uncertain_action_stops_planner(outcome):
     assert result["paused"] and not result["ok"]
     agent.tool_click_element.assert_awaited_once()
     assert not executor.running
+
+
+def test_hotkey_in_drive_mode_succeeds_without_locking_next_task(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    async def test():
+        s = Session(Config(provider="fake:scripted", decider="local"), ws=None)
+        s.mode, s.owner, s.consent = "drive", True, True
+        backend = SimpleNamespace(send_tool_result=AsyncMock(), send_frame=AsyncMock())
+        agent = LiveAgent(s, backend, Resolver(None, None, s.ring.newest), None)
+        agent.shell = SimpleNamespace(available=True)
+        agent._run_batch = AsyncMock(return_value={"ok": True, "done": ["press ctrl+c (ok)"]})
+        agent.tool_type_text = AsyncMock(return_value={"ok": True, "done": ["type \"hi\" (ok)"]})
+
+        await agent._tool(LiveEvent("tool_call", name="hotkey", call_id="h1", args={"keys": ["ctrl", "c"]}))
+        assert not agent.awaiting_direction
+        first_reply = backend.send_tool_result.await_args_list[0].args[2]
+        assert first_reply["ok"] is True
+
+        await agent._tool(LiveEvent("tool_call", name="type_text", call_id="t1", args={"text": "hi"}))
+        agent.tool_type_text.assert_awaited_once_with(text="hi")
+        second_reply = backend.send_tool_result.await_args_list[1].args[2]
+        assert second_reply["ok"] is True
+        s.memory_store.close()
+
+    asyncio.run(test())
+
+
+def test_new_voice_turn_and_typed_text_clear_pause_and_local_turn(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    async def test():
+        s = Session(Config(provider="fake:scripted", decider="local"), ws=None)
+        s.mode, s.owner, s.consent = "drive", True, True
+        backend = SimpleNamespace(send_tool_result=AsyncMock(), send_frame=AsyncMock(), send_text=AsyncMock())
+        agent = LiveAgent(s, backend, Resolver(None, None, s.ring.newest), None)
+        agent.shell = SimpleNamespace(available=True)
+        agent.awaiting_direction = True
+        agent._local_turn = True
+        s.live = agent
+
+        await agent._on_event(LiveEvent("activity", active=True))
+        assert not agent.awaiting_direction
+        assert not agent._local_turn
+
+        agent.tool_type_text = AsyncMock(return_value={"ok": True, "done": ["ok"]})
+        await agent._tool(LiveEvent("tool_call", name="type_text", call_id="t2", args={"text": "next"}))
+        assert backend.send_tool_result.await_args.args[2]["ok"] is True
+
+        agent.awaiting_direction = True
+        agent._local_turn = True
+        await agent._on_event(LiveEvent("turn_complete"))
+        await agent._on_event(LiveEvent("transcript_in", text="open notepad", final=False))
+        assert not agent.awaiting_direction
+        assert not agent._local_turn
+
+        agent.awaiting_direction = True
+        agent._local_turn = True
+        monkeypatch.setattr("freefall.live.local_commands.route", AsyncMock(return_value=False))
+        await s.receive(json.dumps({"type": "input.text.append", "data": {"text": "do next task"}}))
+        assert not agent.awaiting_direction
+        assert not agent._local_turn
+        s.memory_store.close()
+
+    asyncio.run(test())
+
+
+def test_verify_click_outcome_waits_for_post_click_frame():
+    def solid(rgb):
+        out = BytesIO()
+        Image.new("RGB", (420, 420), rgb).save(out, "JPEG")
+        return out.getvalue()
+
+    async def test():
+        from freefall.capture.ring import FrameRing
+
+        ring = FrameRing(4)
+        pre = ring.push(Frame(solid((0, 0, 0)), 420, 420, 1.0))
+
+        async def push_later():
+            await asyncio.sleep(0.32)
+            ring.push(Frame(solid((255, 255, 255)), 420, 420, 2.0))
+
+        pusher = asyncio.create_task(push_later())
+        s = SimpleNamespace(ring=ring)
+        g = Grounder3Tier(s, SimpleNamespace(available=False))
+        res = await g.verify_click_outcome(
+            pre_frame=pre,
+            pre_manifest=None,
+            click_frame_px=(210, 210),
+            intent="Button",
+            app_id="editor",
+        )
+        await pusher
+        assert res["verified"] is True
+        assert res["outcome"] == "OK"
+
+    asyncio.run(test())

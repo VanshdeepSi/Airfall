@@ -350,7 +350,76 @@ class MemoryStore:
             )
             from ..live.skill_compiler import migrate
             migrate(self._conn)
+            cur_ver_row = self._conn.execute(
+                "SELECT value FROM user_preferences WHERE key = '_schema_version'"
+            ).fetchone()
+            cur_ver = int(cur_ver_row["value"]) if cur_ver_row and str(cur_ver_row["value"]).isdigit() else 1
+            if cur_ver < 2:
+                self._prune_poisoned_locked()
+                self._conn.execute(
+                    "INSERT INTO user_preferences(key, value, updated_at) VALUES ('_schema_version', '2', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value='2', updated_at=excluded.updated_at",
+                    (time.time(),),
+                )
             self._conn.commit()
+
+    def _prune_poisoned_locked(self) -> dict[str, int]:
+        """Remove poisoned self-referencing Airfall HUD clicks or broken empty skills."""
+        removed_skills = 0
+        rows = self._conn.execute("SELECT id, name, steps_json, verified_runs FROM learned_skills").fetchall()
+        for r in rows:
+            try:
+                steps = json.loads(r["steps_json"])
+            except Exception:
+                steps = []
+            if not isinstance(steps, list) or not steps:
+                self._conn.execute("DELETE FROM learned_skills WHERE id = ?", (r["id"],))
+                removed_skills += 1
+                continue
+            all_self_ui = all(
+                isinstance(st, dict)
+                and (
+                    str(st.get("window_class") or "") == "AirfallFloatingPillWnd"
+                    or (
+                        str(st.get("process") or "").lower().startswith("msedgewebview2")
+                        and str(st.get("parent_name") or "").lower() == "airfall"
+                    )
+                )
+                for st in steps
+            )
+            if all_self_ui and int(r["verified_runs"] or 0) == 0:
+                self._conn.execute("DELETE FROM learned_skills WHERE id = ?", (r["id"],))
+                removed_skills += 1
+        return {"removed_skills": removed_skills}
+
+    def prune_poisoned_entries(self) -> dict[str, int]:
+        with self._lock:
+            stats = self._prune_poisoned_locked()
+            self._conn.commit()
+            return stats
+
+    @staticmethod
+    def _sanitize_skill_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop raw coordinates from reusable steps whenever a semantic UIA selector exists,
+        and drop self-referential clicks on Airfall's own floating HUD."""
+        clean: list[dict[str, Any]] = []
+        for st in steps:
+            if not isinstance(st, dict):
+                continue
+            if str(st.get("window_class") or "") == "AirfallFloatingPillWnd":
+                continue
+            if (
+                str(st.get("process") or "").lower().startswith("msedgewebview2")
+                and str(st.get("parent_name") or "").lower() == "airfall"
+            ):
+                continue
+            row = dict(st)
+            has_semantic = bool(str(row.get("automation_id") or "").strip() or str(row.get("name") or "").strip())
+            if has_semantic:
+                for coord_k in ("x", "y", "abs_x", "abs_y"):
+                    row.pop(coord_k, None)
+            clean.append(row)
+        return clean
 
     def close(self) -> None:
         with self._lock:
@@ -738,6 +807,9 @@ class MemoryStore:
         steps: list[dict[str, Any]],
         trigger_phrases: list[str] | None = None,
     ) -> int:
+        sanitized = self._sanitize_skill_steps(list(steps))
+        if not sanitized:
+            raise ValueError("refused to save empty or self-referential Airfall HUD skill")
         clean_name = " ".join((name or "").split())[:120] or "Unnamed Skill"
         norm_app = _norm_app(app_process)
         triggers = [
@@ -747,7 +819,7 @@ class MemoryStore:
         ]
         if clean_name not in triggers:
             triggers.insert(0, clean_name)
-        steps_j = json.dumps(list(steps), ensure_ascii=False)
+        steps_j = json.dumps(sanitized, ensure_ascii=False)
         triggers_j = json.dumps(triggers, ensure_ascii=False)
         now = time.time()
         with self._lock:
@@ -765,7 +837,7 @@ class MemoryStore:
                     """,
                     (triggers_j, steps_j, now, sid),
                 )
-                self._compile(sid, steps)
+                self._compile(sid, sanitized)
                 self._conn.commit()
                 return sid
             cur = self._conn.execute(
@@ -775,7 +847,7 @@ class MemoryStore:
                 """,
                 (clean_name, triggers_j, norm_app, steps_j, now, now),
             )
-            self._compile(cur.lastrowid, steps)
+            self._compile(cur.lastrowid, sanitized)
             self._conn.commit()
             return int(cur.lastrowid)
 

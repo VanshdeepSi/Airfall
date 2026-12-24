@@ -312,6 +312,14 @@ class Grounder3Tier:
         """Tier 3: wait 250ms, verify region diff & manifest change, undo accidental popup on mismatch."""
         await asyncio.sleep(0.25)
         post_frame = self.s.ring.newest()
+        if (
+            pre_frame is not None
+            and (post_frame is None or post_frame is pre_frame or getattr(post_frame, "t", 0.0) <= getattr(pre_frame, "t", 0.0))
+            and hasattr(self.s.ring, "wait_for")
+        ):
+            newer = await self.s.ring.wait_for(lambda f: f.t > pre_frame.t, timeout=0.65)
+            if newer is not None:
+                post_frame = newer
         post_manifest = await self.fetch_manifest()
 
         title_pre = (pre_manifest or {}).get("title") or ""
