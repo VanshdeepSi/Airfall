@@ -1,10 +1,17 @@
+# Website update
+
+December 24, 2026
+
+- The [30-second tour](https://vanshdeepsi.github.io/Airfall/#demo) shows five saved routines across Chrome, Excel, PowerPoint and an offline chat. Each task has a chapter, captions and a transcript.
+- The homepage illustrates translating an event listing and drafting a reply. Visitors can pause the animation, download the Windows installer directly or choose the portable ZIP.
+
 # Airfall v2.0.1
 
 December 24, 2026 · Windows 10 and 11 x64
 
 - **Getting started** keeps example requests visible after the engine connects. Each mode explains what it does. Select an example to edit it, then press Enter to run it.
 - **Desktop** makes the selected mode easier to see and displays the installed version in About.
-- **[Watch Airfall work in Excel](https://vanshdeepsi.github.io/Airfall/#demo)** shows three saved routines in 24 seconds. The edited screen recording includes captions, chapter controls, a transcript and an MP4 download.
+- **[Watch Airfall work in Excel](https://vanshdeepsi.github.io/Airfall/airfall-in-excel.mp4)** shows three saved routines in 24 seconds. The edited screen recording includes captions, chapter controls, a transcript and an MP4 download.
 - **Website** introduces an animated spreadsheet, scrolling examples, a motion toggle and reduced-motion support.
 
 # Airfall v2.0.0

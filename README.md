@@ -1,22 +1,28 @@
 # Airfall for Windows
 
-[![Airfall uses your Windows apps by voice or text. Watch it work in Excel.](./docs/og-image.png)](https://vanshdeepsi.github.io/Airfall/#demo)
+[![Airfall uses your Windows apps by voice or text. See five everyday tasks in 30 seconds.](./docs/og-image.png)](https://vanshdeepsi.github.io/Airfall/#demo)
 
-[Download v2.0.1](https://github.com/VanshdeepSi/Airfall/releases/latest) · [Watch the 24-second demo](https://vanshdeepsi.github.io/Airfall/#demo) · [Try the playground](https://vanshdeepsi.github.io/Airfall/#sandbox) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
+[Download v2.0.1](https://github.com/VanshdeepSi/Airfall/releases/latest) · [Watch the 30-second demo](https://vanshdeepsi.github.io/Airfall/#demo) · [Try the playground](https://vanshdeepsi.github.io/Airfall/#sandbox) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
 
 Airfall is an AI assistant for Windows 10 and 11 x64. Tell it what you need by voice or text. **Drive** can open an app, click controls and enter data. **Guide** highlights the next step so you can do it yourself.
 
-## See it work in Excel
+## Watch Airfall use your apps
 
-In this [captioned screen recording](https://vanshdeepsi.github.io/Airfall/airfall-in-excel.mp4), Airfall enters Friday’s 96 orders, adds up the week and creates a chart. The three routines were saved in advance for this sample worksheet. The recording shows the actual app and worksheet, cropped and edited for readability.
+In this [30-second screen recording](https://vanshdeepsi.github.io/Airfall/airfall-tour.mp4), we run five saved routines by name in the Airfall bar. The edit pairs the actual bar with cropped Windows recordings. The application form, event guide and offline chat are sample pages in Chrome.
 
 | Time | Typed command | Result |
 | --- | --- | --- |
-| 0:00 | Log 96 orders | After approval, Friday’s cell contains 96. |
-| 0:08 | Total the week | Excel adds the five daily counts and shows 416. |
-| 0:15 | Chart the week | Airfall selects just the daily rows and creates a column chart. |
+| 0:00 | Fill my details | Airfall fills four fields on a job application and leaves it open for review. |
+| 0:06 | Chart the week | Excel plots daily orders and leaves the total out of the chart. |
+| 0:12 | Find sunset walks | The event guide filters down to a walk at Lakeside Park. |
+| 0:18 | Go to slide 4 | PowerPoint jumps to the slide with the meeting time and location. |
+| 0:24 | Draft a reply | After approval, Airfall types a reply in the offline chat. Nothing is sent. |
 
-To save your own routine, open **Memory → Teach**, demonstrate the task and give it a name. Return to the same app and starting position, select Drive, then type the name. These three compiled runs used no model tokens. New requests and live speech can incur provider charges.
+For a **new request**, connect a model and ask in plain language. Try “Quiz me on these notes”, “Compare these two train fares” or “Show me how to turn off notifications”. Open the relevant app or page first and choose a vision-capable model for screen tasks.
+
+For a **repeated task**, open **Memory → Teach**, demonstrate the steps and name the routine. Return to the same app and starting position, select Drive and type its name. Matching compiled steps run locally. New requests and live speech can incur provider charges.
+
+[Watch the longer Excel example](https://vanshdeepsi.github.io/Airfall/airfall-in-excel.mp4) to see data entry, a formula and a chart in one worksheet.
 
 ## Install and connect
 

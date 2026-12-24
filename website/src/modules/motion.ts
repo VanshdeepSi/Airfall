@@ -2,38 +2,41 @@ import gsap from 'gsap'
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
-// Keep all the numbers visible in the static and reduced-motion versions.
-function animateOrders() {
-  const label = document.getElementById('utterance')!
-  const typing = (message: string) => {
+// The HTML contains the finished illustration so it also works without motion.
+function animateWeekend() {
+  const command = document.getElementById('utterance')!
+  const draft = document.getElementById('draft')!
+  const type = (target: HTMLElement, message: string) => {
     const index = { count: 0 }
     return gsap.to(index, {
-      count: message.length, duration: .82, ease: 'none',
-      onUpdate() { label.textContent = message.slice(0, Math.ceil(index.count)) },
+      count: message.length, duration: .9, ease: 'none',
+      onUpdate() {
+        const text = message.slice(0, Math.ceil(index.count))
+        if (target.textContent !== text) target.textContent = text
+      },
     })
   }
-  return gsap.timeline({ repeat: -1, repeatDelay: .4, defaults: { ease: 'power3.out' } })
-    .set('.sum, .friday, .plot', { opacity: 0 })
-    .set('.columns span', { '--bar': 0 })
-    .set('.cell', { '--selected': 1 })
-    .set('.pointer', { x: '-310%', y: '180%' })
-    .add(typing('Log 96 orders'), 0)
-    .to('.pointer', { x: '15%', y: '0%', duration: .9 }, .38)
-    .to('.friday', { opacity: 1, duration: .2 }, 1.24)
-    .from('.friday', { scale: 1.45, duration: .45 }, 1.24)
-    .to('.cell', { '--selected': 0, duration: .4 }, 1.6)
-    .add(typing('Total the week'), 2.45)
-    .to('.pointer', { y: '98%', duration: .75 }, 2.78)
-    .to('.sum', { opacity: 1, duration: .24 }, 3.54)
-    .from('.sum', { scale: 1.6, duration: .55 }, 3.54)
-    .add(typing('Chart the week'), 4.76)
-    .to('.pointer', { x: '-480%', y: '10%', duration: 1.12 }, 5.12)
-    .fromTo('.plot', { opacity: 0, scale: .83, y: 40, rotation: -14 },
-      { opacity: 1, scale: 1, y: 0, rotation: -7, duration: .75 }, 5.86)
-    .to('.columns span', { '--bar': 1, stagger: .085, duration: .75, ease: 'back.out(1.5)' }, 6.02)
-    .to('.pointer', { x: '-350%', y: '80%', duration: .75 }, 6.6)
-    .to('.plot, .sum, .friday', { opacity: 0, duration: .45 }, 9.35)
-    .to('.pointer', { x: '-310%', y: '180%', duration: .7 }, 9.35)
+  return gsap.timeline({ repeat: -1, defaults: { ease: 'power3.out' } })
+    .set('.original', { opacity: 1 })
+    .set('.translation', { opacity: 0 })
+    .set('.pointer', { x: '220%', y: '50%' })
+    .set('.conversation', { autoAlpha: 0, yPercent: 24, rotation: -12 })
+    .call(() => { draft.textContent = '' })
+    .add(type(command, 'Translate this page'), 0)
+    .to('.pointer', { x: '-95%', y: '-385%', duration: 1.1 }, .64)
+    .fromTo('.scan', { xPercent: -100, opacity: 1 }, { xPercent: 1020, duration: 1, ease: 'power2.inOut' }, 1.72)
+    .to('.original', { opacity: 0, y: -7, duration: .24 }, 1.99)
+    .fromTo('.translation', { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: .46 }, 2.18)
+    .to('.pointer', { x: '185%', y: '-135%', duration: 1.15 }, 2.36)
+    .to('.conversation', { autoAlpha: 1, yPercent: 0, rotation: -6, duration: .85, ease: 'back.out(1.35)' }, 3.14)
+    .add(type(command, 'Draft a reply to Sam'), 4.12)
+    .to('.pointer', { x: '-35%', y: '25%', duration: .87 }, 4.55)
+    .add(type(draft, 'Lakeside Park at 6?'), 5.45)
+    .to('.pointer', { x: 0, y: 0, duration: .6 }, 6.12)
+    .to('.conversation', { autoAlpha: 0, yPercent: 12, rotation: -10, duration: .48 }, 9.24)
+    .to('.pointer', { x: '220%', y: '50%', duration: .67 }, 9.24)
+    .to('.translation', { opacity: 0, duration: .35 }, 9.33)
+    .to('.original', { opacity: 1, y: 0, duration: .37 }, 9.54)
 }
 
 export function initMotion() {
@@ -61,7 +64,7 @@ export function initMotion() {
   let paused = reduced.matches
   let queued = false
   let context: gsap.Context | undefined
-  let orders: gsap.core.Timeline | undefined
+  let weekend: gsap.core.Timeline | undefined
   let reveal: IntersectionObserver | undefined
   let heroVisible = true
 
@@ -76,7 +79,7 @@ export function initMotion() {
     const visible = scrollY < hero.offsetHeight
     if (heroVisible !== visible) {
       heroVisible = visible
-      orders?.paused(!visible)
+      weekend?.paused(!visible)
     }
     progress.style.transform = 'scaleX(' + Math.max(0,Math.min(1,ratio)) + ')'
     header.classList.toggle('scrolled',scrollY > 30)
@@ -105,11 +108,14 @@ export function initMotion() {
   function configure(enter = false) {
     reveal?.disconnect()
     context?.revert()
-    // A repeated fromTo can leave its start style in place after a mid-cycle pause.
-    gsap.set('.plot, .sum, .friday, .pointer', { clearProps: 'opacity,transform' })
-    gsap.set('.columns span', { clearProps: '--bar' })
-    orders = undefined
-    document.getElementById('utterance')!.textContent = 'Chart the week'
+    // A looping GSAP timeline can revert to its first keyframe on a later pass.
+    // Restore the finished CSS illustration even if motion stops mid-translation.
+    gsap.set('.original, .translation, .pointer, .scan, .conversation', {
+      clearProps: 'transform,opacity,visibility',
+    })
+    weekend = undefined
+    document.getElementById('utterance')!.textContent = 'Draft a reply to Sam'
+    document.getElementById('draft')!.textContent = 'Lakeside Park at 6?'
     desktop.style.transform = silk.style.transform = player.style.transform = ''
     pause.setAttribute('aria-pressed', String(paused))
     pause.querySelector('span')!.textContent = paused ? 'Play motion' : 'Pause motion'
@@ -122,10 +128,10 @@ export function initMotion() {
           gsap.from('.intro .release,h1 span,h1 em,.intro p,.intro .actions,.intro small', {
             y: 30, opacity: 0, duration: .86, stagger: .085, ease: 'power3.out', clearProps:'transform,opacity',
           })
-          gsap.from('.sheet', { x: 45, rotation: 12, opacity: 0, duration: 1, ease:'power3.out' })
+          gsap.from('.guide-window', { x: 45, rotation: 12, opacity: 0, duration: 1, ease:'power3.out' })
           gsap.from('#command', { y: 42, opacity: 0, duration: .77, ease: 'power3.out' })
         }
-        orders = animateOrders().paused(!heroVisible)
+        weekend = animateWeekend().paused(!heroVisible)
         // Register observer animations with the context for clean cancellation.
         self.add('show', (elements: Element[]) => {
           gsap.fromTo(elements, { y: 38, opacity: 0 }, {

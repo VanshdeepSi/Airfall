@@ -53,13 +53,28 @@ export function initFilm() {
     })
   }
 
+  // Use the untransformed container so the scroll animation cannot move the target.
+  function showPlayer() {
+    const header = document.querySelector('header')!
+    const top = getComputedStyle(header).position === 'fixed' ? header.offsetHeight : 0
+    const bounds = player.parentElement!.getBoundingClientRect()
+    const room = innerHeight - top
+    let padding = (room - player.offsetHeight) / 2
+    if (caption.offsetHeight) {
+      // Include the introduction only when it fits above the mobile chapter controls.
+      const intro = bounds.top - document.querySelector('#demo .section-head')!.getBoundingClientRect().top
+      const free = room - (chapters.getBoundingClientRect().bottom - bounds.top)
+      padding = free >= intro + 40 ? intro + 20 : Math.min(18, free / 2)
+    }
+    window.scrollTo({ top: scrollY + bounds.top - top - Math.max(0, padding) })
+  }
+
   document.getElementById('watch-demo')!.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     if (location.hash !== '#demo') history.pushState(null, '', '#demo')
     toggle.focus({ preventScroll: true })
-    if (innerWidth < 751) document.getElementById('demo')!.scrollIntoView()
-    else player.scrollIntoView({ block: 'center' })
+    showPlayer()
     play()
   })
   overlay.onclick = () => {
@@ -91,7 +106,7 @@ export function initFilm() {
   })
   buttons.forEach((button, i) => {
     button.onclick = () => {
-      if (player.getBoundingClientRect().top < 50) player.scrollIntoView({ block: 'center' })
+      if (player.getBoundingClientRect().top < document.querySelector('header')!.offsetHeight) showPlayer()
       play(starts[i])
     }
   })
