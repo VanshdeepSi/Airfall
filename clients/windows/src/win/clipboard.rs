@@ -219,6 +219,13 @@ mod tests {
             fn CreateWindowStationW(name: *const u16, flags: u32, access: u32, attrs: usize) -> usize;
             fn SetProcessWindowStation(station: usize) -> i32;
             fn GetProcessWindowStation() -> usize;
+            fn GetUserObjectInformationW(
+                handle: usize,
+                index: i32,
+                value: *mut u16,
+                length: u32,
+                needed: *mut u32,
+            ) -> i32;
             fn CreateDesktopW(
                 name: *const u16,
                 device: usize,
@@ -248,15 +255,34 @@ mod tests {
             let old = GetProcessWindowStation();
             let station = CreateWindowStationW(std::ptr::null(), 0, 0x000f037f, 0);
             assert_ne!(station, 0);
-            assert_ne!(station, old);
+            // Two handles can identify the same station. Check the object names
+            // before using any clipboard API, including on repeat invocations.
+            let station_name = |handle| {
+                let mut name = [0u16; 256];
+                let mut size = 0;
+                assert_ne!(
+                    GetUserObjectInformationW(handle, 2, name.as_mut_ptr(), 512, &mut size),
+                    0
+                );
+                String::from_utf16_lossy(&name[..size as usize / 2 - 1]).to_lowercase()
+            };
+            let name = station_name(station);
+            assert_ne!(name, "winsta0");
+            assert_ne!(name, station_name(old));
             assert_ne!(SetProcessWindowStation(station), 0);
             let desktop = CreateDesktopW(w!("AirfallTest").as_ptr(), 0, 0, 0, 0x000f01ff, 0);
             assert_ne!(desktop, 0);
             assert_ne!(SetThreadDesktop(desktop), 0);
             assert_eq!(GetProcessWindowStation(), station);
-            assert_eq!(CountClipboardFormats(), 0);
         }
         let owner = Owner::new().unwrap();
+        // A noninteractive logon station can outlive the previous test process.
+        // Only reset a known test fixture on this separate station.
+        if unsafe { CountClipboardFormats() } != 0 {
+            let open = owner.open().unwrap();
+            assert!(open.plain_only() && open.read().as_deref() == Some("new selection"));
+            open.replace(None).unwrap();
+        }
         let set = |s| owner.open().unwrap().replace(Text::new(s)).unwrap();
         let lease = Lease::borrow("empty first").unwrap().unwrap();
         assert!(lease.unchanged());
@@ -273,6 +299,7 @@ mod tests {
         assert!(!lease.unchanged());
         lease.restore().unwrap();
         assert_eq!(read().as_deref(), Some("new selection"));
+        owner.open().unwrap().replace(None).unwrap();
     }
 
     #[test]
