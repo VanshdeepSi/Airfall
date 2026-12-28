@@ -436,7 +436,8 @@ class GeminiLiveSession:
         return ProviderError(msg)
 
     async def _await_setup_complete(self) -> None:
-        setup_timeout_s = min(float(self.config.recv_timeout_s), 8.0)
+        raw_timeout = float(self.config.recv_timeout_s or 0.0)
+        setup_timeout_s = min(raw_timeout, 8.0) if raw_timeout > 0 else 8.0
         deadline = self._clock() + setup_timeout_s
         while True:
             remaining = deadline - self._clock()
@@ -733,9 +734,10 @@ class GeminiLiveSession:
             try:
                 recv_task = asyncio.create_task(self._ws.recv())
                 cancel_task = asyncio.create_task(self._cancel_event.wait())
+                turn_timeout = float(self.config.recv_timeout_s or 0.0)
                 done, pending = await asyncio.wait(
                     {recv_task, cancel_task},
-                    timeout=self.config.recv_timeout_s,
+                    timeout=turn_timeout if turn_timeout > 0 else None,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 for task in pending:

@@ -219,3 +219,20 @@ def test_named_control_matches_unique_combobox_substring_and_live_never_idle_tim
 
     ctrl_amb, err_amb = asyncio.run(LiveAgent._named_control(dummy, "save", field=False))
     assert ctrl_amb is None and err_amb is not None and "Multiple" in err_amb["error"]
+
+
+def test_await_setup_complete_allows_zero_idle_timeout():
+    from freefall.providers.gemini_live import GeminiLiveSession, LiveSessionConfig
+
+    class _FakeWs:
+        async def recv(self):
+            await asyncio.sleep(0.02)
+            return json.dumps({"setupComplete": {}})
+
+    sess = GeminiLiveSession(
+        model="gemini-4-live",
+        api_key="test-key-only",
+        config=LiveSessionConfig(recv_timeout_s=0.0),
+    )
+    sess._ws = _FakeWs()
+    asyncio.run(sess._await_setup_complete())
